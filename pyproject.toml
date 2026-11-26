@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "colorlab"
+dynamic = ["version"]
+description = "Colour trajectories (CIELAB, CIEDE2000) from potential- or time-resolved transmission spectra"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "ColorLab contributors" }]
+keywords = ["electrochromic", "colorimetry", "CIELAB", "CIEDE2000", "spectroelectrochemistry", "UV-Vis"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: Scientific/Engineering :: Chemistry",
+  "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+  "colour-science>=0.4.6,<0.5",
+  "numpy>=1.24",
+  "pandas>=2.0",
+]
+
+[project.optional-dependencies]
+excel = ["openpyxl>=3.1"]
+figures = ["matplotlib>=3.7"]
+app = ["streamlit>=1.40", "plotly>=5.15", "colorlab[excel,figures]"]
+# scipy only lets the tests compare dominant wavelengths with colour-science's own routine
+dev = ["pytest>=8", "scipy>=1.10", "colorlab[app]"]
+
+[project.scripts]
+colorlab = "colorlab.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "colorlab.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore:.*related API features are not available"]

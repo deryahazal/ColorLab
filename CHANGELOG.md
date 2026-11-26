@@ -1,0 +1,37 @@
+# Changelog
+
+## Unreleased (0.1.0.dev0)
+
+- CIE 1964 10° observer (`--observer 10`) and the full 360–830 nm / 1 nm profile
+  (`--profile full`); D65 extended above 780 nm from the daylight basis functions,
+  illuminant A from its formula.
+- Profile check (`--profile-check`, `profile_check.csv`, app expander): ΔE00 between the
+  full and the visible profile for every state measured densely enough.
+- New example `hysteresis_scan_360-830nm_1nm.csv`.
+- D65 checked against the official CIE 1 nm dataset (optional test, `COLORLAB_CIE_D65`):
+  relative difference ≤ 2.8e-5, |ΔL*a*b*| ≤ 2.3e-5.
+- Luminous transmittance is labelled τv only for D65 with the 2° observer.
+
+- Forward/reverse pairing at equal potentials per cycle (`hysteresis.csv`, summary in the CLI
+  and the app); no interpolation between potentials.
+- Publication figures with matplotlib (`--figures svg,pdf,png`, zip download in the app):
+  a*–b* and xy paths, spectra coloured by potential, L* and luminous transmittance, and
+  forward/reverse ΔE00.
+- The synthetic forward/reverse example now takes a different path back (an intermediate
+  absorbing near 600 nm), so it shows a real colour hysteresis loop.
+
+- xy chromaticity, dominant/complementary wavelength, excitation purity, luminous
+  transmittance (τv under D65) and its change against the reference; CIE xy plot in the app.
+- Wide instrument tables (`shared` and `pairs` layouts) from CSV or Excel, with axis values
+  read from column headers (V, mV, s, min) and optional forward/reverse branch inference.
+- `colorlab convert` writes the long data-contract CSV; import options are stored in
+  settings.json.
+- Separator detection (`,` `;` tab), decimal commas, UTF-8 / Windows-1254 decoding.
+
+- Colorimetric core: transmittance → XYZ → CIELAB, CIEDE2000 and ΔE*ab; D65 and A,
+  CIE 1931 2°, 380–780 nm / 5 nm.
+- Long-format CSV importer with explicit units, absorbance (decadic) conversion and
+  coverage / duplicate / sequence / reference checks.
+- Pair comparison, CSV/JSON export with input hash and library versions.
+- Command line (`colorlab analyze`, `colorlab examples`) and local Streamlit app.
+- Synthetic examples: same-at-550 nm series, forward/reverse scan, truncated copy.

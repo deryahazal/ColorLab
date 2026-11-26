@@ -1,0 +1,156 @@
+import io
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from colorlab.analysis import compare, compute
+from colorlab.importer import DataContractError, read_series
+from colorlab.synthetic import hysteresis_scan, same_at_550, truncated
+
+
+def codes(series, state_id=None):
+    return {i.code for i in series.issues if state_id is None or i.state_id == state_id}
+
+
+def test_valid_series_in_measurement_order():
+    series = read_series(hysteresis_scan())
+    assert series.computable == list(series.states["state_id"])
+    assert list(series.states["sequence"]) == sorted(series.states["sequence"])
+    assert not [i for i in series.issues if i.level == "error"]
+
+
+def test_csv_round_trip():
+    text = same_at_550().to_csv(index=False)
+    series = read_series(io.StringIO(text))
+    assert len(series.computable) == 9
+
+
+def test_forward_and_reverse_at_same_potential_stay_separate():
+    results = compute(read_series(hysteresis_scan()))
+    at_04 = results[np.isclose(results["potential_V"], 0.4)]
+    assert set(at_04["branch"]) == {"forward", "reverse"}
+    pair = compare(results, *at_04["state_id"])
+    assert pair["dE00"] > 1  # same potential, different colour
+    assert pair["a"]["branch"] != pair["b"]["branch"]
+
+
+def test_percent_and_fraction_give_the_same_colour():
+    pct = same_at_550()
+    frac = pct.copy()
+    frac["transmittance"] = frac["transmittance"] / 100
+    frac["unit"] = "fraction"
+    a, b = compute(read_series(pct)), compute(read_series(frac))
+    assert np.allclose(a[["L*", "a*", "b*"]], b[["L*", "a*", "b*"]])
+
+
+def test_missing_unit_is_not_guessed():
+    df = same_at_550()
+    df.loc[df["state_id"] == "s03", "unit"] = ""
+    series = read_series(df)
+    assert "s03" not in series.computable
+    assert "unit" in codes(series, "s03")
+    assert len(series.computable) == 8
+
+
+def test_small_percent_values_are_not_read_as_fractions():
+    df = same_at_550()
+    df["unit"] = "fraction"  # values are really percent (35-65)
+    series = read_series(df)
+    assert series.computable == []
+    assert "T_above_one" in codes(series)
+
+
+def test_truncated_coverage_is_not_extrapolated():
+    series = read_series(truncated(hysteresis_scan(), 400, 750))
+    assert series.computable == []
+    assert all("does not cover" in i.message for i in series.issues if i.code == "coverage")
+
+
+def test_interior_gap_is_rejected_but_5nm_spacing_is_fine():
+    df = same_at_550()
+    gap = (df["state_id"] == "s02") & df["wavelength_nm"].between(601, 609)  # 600 -> 610 nm
+    series = read_series(df[~gap])
+    assert "s02" not in series.computable and "coverage" in codes(series, "s02")
+    assert "s01" in series.computable
+
+
+def test_unsorted_wavelengths_and_identical_duplicates():
+    df = same_at_550().sample(frac=1, random_state=3)
+    df = pd.concat([df, df[df["state_id"] == "s01"].head(2)])
+    series = read_series(df)
+    assert len(series.computable) == 9
+    assert "identical_duplicate" in codes(series, "s01")
+
+
+def test_conflicting_duplicate_blocks_state():
+    df = same_at_550()
+    extra = df[(df["state_id"] == "s04") & (df["wavelength_nm"] == 500)].copy()
+    extra["transmittance"] += 5
+    series = read_series(pd.concat([df, extra]))
+    assert "s04" not in series.computable
+    assert "conflicting_duplicate" in codes(series, "s04")
+
+
+def test_shared_sequence_is_an_error():
+    df = same_at_550()
+    df.loc[df["state_id"] == "s05", "sequence"] = 4
+    series = read_series(df)
+    assert {"s04", "s05"}.isdisjoint(series.computable)
+    assert "shared_sequence" in codes(series, "s05")
+
+
+def test_missing_state_breaks_the_path():
+    df = same_at_550()
+    df.loc[df["state_id"] == "s05", "unit"] = "?"
+    results = compute(read_series(df))
+    s05 = results[results["state_id"] == "s05"].iloc[0]
+    assert s05["status"] == "not computed" and np.isnan(s05["L*"])
+    assert s05["note"]
+
+
+def test_absorbance_is_converted_only_when_declared_decadic():
+    df = same_at_550()
+    df["absorbance"] = -np.log10(df["transmittance"] / 100)
+    df = df.drop(columns="transmittance")
+    df["unit"] = "decadic"
+    a = compute(read_series(df))
+    b = compute(read_series(same_at_550()))
+    assert np.allclose(a["L*"], b["L*"], atol=1e-4)
+    df["unit"] = "percent"
+    assert read_series(df).computable == []
+
+
+def test_relative_reference_and_mismatch():
+    df = same_at_550()
+    df.loc[df["state_id"] == "s09", "optical_reference"] = "bare ITO"
+    df.loc[df["state_id"] == "s09", "transmittance"] *= 1.6  # ratio above 1 vs substrate
+    series = read_series(df)
+    assert "relative_above_one" in codes(series, "s09")
+    results = compute(series)
+    s09 = results[results["state_id"] == "s09"].iloc[0]
+    assert np.isnan(s09["dE00"]) and "optical_reference" in s09["note"]
+    with pytest.raises(ValueError):
+        compare(results, "s01", "s09")
+
+
+def test_contract_errors():
+    df = same_at_550()
+    with pytest.raises(DataContractError):
+        read_series(df.drop(columns="unit"))
+    with pytest.raises(DataContractError):
+        read_series(df.drop(columns="time_s"))
+    both = df.copy()
+    both["absorbance"] = 0.3
+    with pytest.raises(DataContractError):
+        read_series(both)
+
+
+def test_non_numeric_rows_are_reported():
+    df = same_at_550()
+    df["transmittance"] = df["transmittance"].astype(object)
+    df.loc[(df["state_id"] == "s02") & (df["wavelength_nm"] == 550), "transmittance"] = "n/a"
+    series = read_series(df)
+    assert "non_numeric" in codes(series, "s02")
+    # dropping one point of a 5 nm grid leaves a 10 nm gap, so the state has no colour
+    assert "s02" not in series.computable and "coverage" in codes(series, "s02")
