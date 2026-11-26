@@ -9,7 +9,7 @@ description = "Colour trajectories (CIELAB, CIEDE2000) from potential- or time-r
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
-authors = [{ name = "ColorLab contributors" }]
+authors = [{ name = "Derya Hazal Yıldırım" }]
 keywords = ["electrochromic", "colorimetry", "CIELAB", "CIEDE2000", "spectroelectrochemistry", "UV-Vis"]
 classifiers = [
   "Programming Language :: Python :: 3",
