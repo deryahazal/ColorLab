@@ -154,3 +154,43 @@ def test_non_numeric_rows_are_reported():
     assert "non_numeric" in codes(series, "s02")
     # dropping one point of a 5 nm grid leaves a 10 nm gap, so the state has no colour
     assert "s02" not in series.computable and "coverage" in codes(series, "s02")
+
+
+def test_issue_rows_are_real_file_lines_despite_comments_and_blank_lines():
+    lines = same_at_550().to_csv(index=False).splitlines()
+    lines[1:1] = ["# measured on 26 November", "", "# operator: test"]
+    bad = next(i for i, line in enumerate(lines) if ",s02," in line)
+    lines[bad] = lines[bad].replace(",percent,", ",?,")
+    series = read_series(io.StringIO("\n".join(lines) + "\n"))
+    reported = next(i for i in series.issues if i.code == "unit").rows
+    s02_lines = [i + 1 for i, line in enumerate(lines) if ",s02," in line]
+    assert list(reported) == s02_lines
+
+
+def test_issue_rows_point_into_the_wide_table():
+    from colorlab.layouts import WideOptions, load_series
+    from colorlab.synthetic import hysteresis_scan, wide_shared_text
+    lines = wide_shared_text(hysteresis_scan()).splitlines()
+    lines.insert(0, "")  # instrument exports often start with a blank line
+    target = next(i for i, line in enumerate(lines) if line.startswith("575,"))
+    cells = lines[target].split(",")
+    cells[3] = "n/a"
+    lines[target] = ",".join(cells)
+    options = WideOptions(layout="shared", unit="percent")
+    series = load_series(("\n".join(lines) + "\n").encode(), name="w.csv", options=options)
+    issue = next(i for i in series.issues if i.code == "non_numeric")
+    assert issue.state_id == "w003" and issue.rows == (target + 1,)
+
+
+def test_line_numbers_survive_ragged_rows_and_quoted_line_breaks():
+    """These files cannot be split one row per line by the fast parser, so the csv-module
+    fallback is used; line numbers must still be exact."""
+    lines = same_at_550().to_csv(index=False).splitlines()
+    lines[1:1] = ["# comment, with, more, separators, than, the, header, has, a, b, c, d, e, f"]
+    lines[2:2] = ['"# quoted', 'note"']  # one quoted comment field spanning two lines
+    bad = next(i for i, line in enumerate(lines) if ",s07," in line)
+    lines[bad] = lines[bad].replace(",percent,", ",?,")
+    series = read_series(io.StringIO("\n".join(lines) + "\n"))
+    reported = next(i for i in series.issues if i.code == "unit").rows
+    assert list(reported) == [i + 1 for i, line in enumerate(lines) if ",s07," in line]
+    assert len(series.computable) == 8

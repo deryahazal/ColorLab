@@ -85,10 +85,10 @@ def test_d65_extension_above_780nm_does_not_matter(monkeypatch):
             v = original(name, wavelengths)
             return np.where(np.asarray(wavelengths) > 780, v * f, v)
         monkeypatch.setattr(core, "illuminant_values", scaled)
-        core.tables.cache_clear()
+        core.clear_caches()
         assert np.abs(XYZ_to_Lab(spectra_to_XYZ(T, s), s) - base).max() < 1e-4
     monkeypatch.setattr(core, "illuminant_values", original)
-    core.tables.cache_clear()
+    core.clear_caches()
 
 
 def test_profile_check_on_a_1nm_series():
@@ -168,8 +168,8 @@ def test_d65_matches_the_official_cie_1nm_table(official_d65, monkeypatch):
         s = Settings("D65", observer, FULL)
         lab_ours = XYZ_to_Lab(spectra_to_XYZ(T, s), s)
         monkeypatch.setattr(core, "illuminant_values", lambda name, w: np.interp(w, wl, cie))
-        core.tables.cache_clear()
+        core.clear_caches()
         lab_cie = XYZ_to_Lab(spectra_to_XYZ(T, s), s)
         monkeypatch.undo()
-        core.tables.cache_clear()
+        core.clear_caches()
         assert np.abs(lab_ours - lab_cie).max() < 1e-4  # measured: 2.3e-5

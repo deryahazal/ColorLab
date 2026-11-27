@@ -159,8 +159,18 @@ def spectra_to_XYZ(transmittance: np.ndarray, settings: Settings = Settings()) -
     )
 
 
+def clear_caches() -> None:
+    """Forget cached observer/illuminant tables and white points (e.g. after patching data)."""
+    tables.cache_clear()
+    white_XYZ.cache_clear()
+
+
+@lru_cache(maxsize=None)
 def white_XYZ(settings: Settings = Settings()) -> np.ndarray:
-    return spectra_to_XYZ(np.ones(settings.profile.wavelengths.size), settings)
+    """XYZ of the perfect transmitter; cached and read-only."""
+    white = np.asarray(spectra_to_XYZ(np.ones(settings.profile.wavelengths.size), settings))
+    white.setflags(write=False)
+    return white
 
 
 def XYZ_to_Lab(XYZ: np.ndarray, settings: Settings = Settings()) -> np.ndarray:
@@ -254,17 +264,22 @@ class DisplayColour:
     out_of_gamut: bool
 
 
-def display_colour(XYZ: np.ndarray, settings: Settings = Settings()) -> DisplayColour:
-    """Approximate sRGB swatch for screens only.
+def display_colours(XYZ: np.ndarray, settings: Settings = Settings()) -> list[DisplayColour]:
+    """Approximate sRGB swatches for a stack of XYZ values [n, 3]; screens only.
 
     The white point of the settings is adapted to D65 with Bradford. Out-of-gamut
     colours are clipped for display and flagged; reported XYZ/Lab are never changed.
     """
-    linear = colour.XYZ_to_sRGB(np.asarray(XYZ, float) / 100, illuminant=white_xy(settings),
-                                chromatic_adaptation_transform="Bradford",
-                                apply_cctf_encoding=False)
+    linear = np.atleast_2d(colour.XYZ_to_sRGB(np.atleast_2d(np.asarray(XYZ, float)) / 100,
+                                              illuminant=white_xy(settings),
+                                              chromatic_adaptation_transform="Bradford",
+                                              apply_cctf_encoding=False))
     tolerance = 1e-6
-    out = bool(np.any(linear < -tolerance) or np.any(linear > 1 + tolerance))
-    encoded = colour.models.eotf_inverse_sRGB(np.clip(linear, 0, 1))
-    rgb = np.round(encoded * 255).astype(int)
-    return DisplayColour("#{:02x}{:02x}{:02x}".format(*rgb), out)
+    out = np.any((linear < -tolerance) | (linear > 1 + tolerance), axis=1)
+    rgb = np.round(colour.models.eotf_inverse_sRGB(np.clip(linear, 0, 1)) * 255).astype(int)
+    return [DisplayColour("#{:02x}{:02x}{:02x}".format(*c), bool(o)) for c, o in zip(rgb, out)]
+
+
+def display_colour(XYZ: np.ndarray, settings: Settings = Settings()) -> DisplayColour:
+    """Approximate sRGB swatch of one XYZ value; see :func:`display_colours`."""
+    return display_colours(XYZ, settings)[0]

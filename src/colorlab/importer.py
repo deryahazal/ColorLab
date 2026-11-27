@@ -72,8 +72,13 @@ def to_number(values: pd.Series) -> pd.Series:
     """Parse numbers; a single decimal comma ('49,42', common in European exports)
     is read as a decimal point. Blank or unparseable cells become NaN."""
     raw = values.astype(str).str.strip()
-    raw = raw.where(~raw.str.match(_DECIMAL_COMMA), raw.str.replace(",", ".", regex=False))
-    return pd.to_numeric(raw.where(raw != ""), errors="coerce")
+    numbers = pd.to_numeric(raw.where(raw != ""), errors="coerce")
+    retry = numbers.isna() & raw.str.contains(",", regex=False)
+    if retry.any():  # only cells that did not parse directly are checked for a decimal comma
+        cells = raw[retry]
+        cells = cells.where(~cells.str.match(_DECIMAL_COMMA), cells.str.replace(",", ".", regex=False))
+        numbers[retry] = pd.to_numeric(cells, errors="coerce")
+    return numbers
 
 
 def read_text(source) -> str:
@@ -97,7 +102,12 @@ def read_text(source) -> str:
 
 def detect_delimiter(text: str) -> str:
     """Tab, ';' or ','. ';' wins when present because ',' may be a decimal comma."""
-    lines = [line for line in text.splitlines() if line.strip() and not line.startswith("#")][:20]
+    lines = []
+    for line in io.StringIO(text):
+        if line.strip() and not line.startswith("#"):
+            lines.append(line)
+            if len(lines) == 20:
+                break
     if any("\t" in line for line in lines):
         return "\t"
     if sum(";" in line for line in lines) > len(lines) / 2:
@@ -105,190 +115,261 @@ def detect_delimiter(text: str) -> str:
     return ","
 
 
-def read_rows(source) -> list[list[str]]:
-    """All rows of a delimited text file as strings, padded to equal length (ragged rows,
-    trailing separators and footer notes from instrument exports are kept as they are)."""
+def read_grid(source) -> pd.DataFrame:
+    """All rows of a delimited text file as a DataFrame of strings whose index is the 1-based
+    line in the file. Blank lines, ragged rows, trailing separators and footer notes from
+    instrument exports are kept as they are.
+
+    Regular files go through pandas' C parser; files it cannot split one row per line (ragged
+    rows, quoted line breaks) fall back to Python's csv module, which keeps exact line numbers.
+    """
     text = read_text(source)
-    rows = list(csv.reader(io.StringIO(text), delimiter=detect_delimiter(text)))
-    width = max((len(r) for r in rows), default=0)
-    return [r + [""] * (width - len(r)) for r in rows]
+    delimiter = detect_delimiter(text)
+    n_lines = text.count("\n") + (0 if not text or text.endswith("\n") else 1)
+    try:
+        grid = pd.read_csv(io.StringIO(text), sep=delimiter, header=None, dtype=str,
+                           na_filter=False, skip_blank_lines=False, engine="c")
+        if len(grid) != n_lines:
+            raise ValueError("rows do not map one-to-one to lines")
+        grid.index = np.arange(1, len(grid) + 1)
+    except (pd.errors.ParserError, pd.errors.EmptyDataError, ValueError):
+        reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+        rows, lines = [], []
+        for row in reader:
+            rows.append(row)
+            lines.append(reader.line_num)
+        width = max((len(r) for r in rows), default=0)
+        grid = pd.DataFrame([r + [""] * (width - len(r)) for r in rows], index=lines, dtype=str)
+    grid.columns = range(grid.shape[1])
+    return grid.fillna("")
 
 
 def read_csv_text(source) -> pd.DataFrame:
-    """A long-format CSV (header row, '#' comment lines allowed) as a DataFrame of strings."""
-    rows = [r for r in read_rows(source) if not (r and r[0].lstrip().startswith("#"))]
-    rows = [r for r in rows if any(cell.strip() for cell in r)]
-    if not rows:
+    """A long-format CSV (header row, '#' comment lines and blank lines allowed) as a
+    DataFrame of strings; column '_line' holds each row's line in the file."""
+    grid = read_grid(source)
+    if grid.empty:
         raise DataContractError("the file is empty")
-    header = [h.strip() for h in rows[0]]
+    filled = grid.apply(lambda column: column.str.strip().ne("")).any(axis=1)
+    comment = grid[0].str.lstrip().str.startswith("#")
+    grid = grid[filled & ~comment]
+    if grid.empty:
+        raise DataContractError("the file is empty")
+    header = [str(h).strip() for h in grid.iloc[0]]
     while header and header[-1] == "":  # trailing separator
         header.pop()
-    return pd.DataFrame([r[:len(header)] for r in rows[1:]], columns=header, dtype=str)
+    frame = grid.iloc[1:, :len(header)].copy()
+    frame.columns = header
+    frame["_line"] = frame.index.to_numpy()
+    return frame.reset_index(drop=True)
+
+
+class _IssueLog:
+    """Collects issues; a state with any error is not given a colour."""
+
+    def __init__(self) -> None:
+        self.issues: list[Issue] = []
+        self.bad: set[str] = set()
+
+    def add(self, level, code, message, state=None, rows=()) -> None:
+        self.issues.append(Issue(level, code, message, state, tuple(int(r) for r in rows)))
+        if level == "error" and state is not None:
+            self.bad.add(state)
 
 
 def read_series(source: "str | Path | pd.DataFrame | typing.IO", profile: Profile = VISIBLE) -> Series:
     """Read a long-format series (CSV path, file object, or a DataFrame, e.g. from Excel)."""
-    if isinstance(source, pd.DataFrame):
-        df = source.copy()
-    else:
-        df = read_csv_text(source)
-    df.columns = [str(c).strip() for c in df.columns]
-    df["_line"] = np.arange(len(df)) + 2
+    df = _load_frame(source)
+    quantity = _check_columns(df)
+    log = _IssueLog()
+    df = _normalise(df, quantity, log)
+    _check_units(df, quantity, log)
+    sequence = _check_sequence(df, log)
+    states = _state_table(df, sequence, log)
+    df = _drop_non_numeric(df, quantity, log)
+    measured, spectra = _spectra(df, states, quantity, profile, log)
 
+    for sid in states["state_id"]:
+        if sid not in measured:
+            log.add("error", "no_data", "no numeric spectral data", sid)
+    spectra = {sid: T for sid, T in spectra.items() if sid not in log.bad}
+    states["status"] = np.where(states["state_id"].isin(list(spectra)), "ok", "not computed")
+    states = states.sort_values("sequence", kind="stable", na_position="last").reset_index(drop=True)
+    return Series(states, spectra, measured, log.issues, profile, quantity)
+
+
+def _load_frame(source) -> pd.DataFrame:
+    df = source.copy() if isinstance(source, pd.DataFrame) else read_csv_text(source)
+    df.columns = [str(c).strip() for c in df.columns]
+    if "_line" in df.columns:  # line numbers of the original file, set by the readers
+        df["_line"] = pd.to_numeric(df["_line"]).astype(int)
+    else:  # a DataFrame without them: row 1 is the header
+        df["_line"] = np.arange(len(df)) + 2
+    return df.reset_index(drop=True)
+
+
+def _check_columns(df: pd.DataFrame) -> str:
+    """The value column ('transmittance' or 'absorbance'); raises if the file cannot be read."""
     missing = [c for c in REQUIRED if c not in df.columns]
     if missing:
         raise DataContractError(f"missing required column(s): {', '.join(missing)}")
     value_cols = [c for c in VALUE_COLUMNS if c in df.columns]
     if len(value_cols) != 1:
         raise DataContractError("provide exactly one value column: 'transmittance' or 'absorbance'")
-    quantity = value_cols[0]
     if not any(c in df.columns for c in AXIS_COLUMNS):
         raise DataContractError("provide at least one experiment axis: 'potential_V' or 'time_s'")
+    return value_cols[0]
 
+
+def _normalise(df: pd.DataFrame, quantity: str, log: _IssueLog) -> pd.DataFrame:
     for col in STATE_METADATA:
         if col not in df.columns:
             df[col] = ""
     text_cols = ["state_id", "unit", *STATE_METADATA]
     df[text_cols] = df[text_cols].astype(str).apply(lambda s: s.str.strip())
-
-    issues: list[Issue] = []
-    bad_states: set[str] = set()
-
-    def flag(level, code, message, state=None, rows=()):
-        issues.append(Issue(level, code, message, state, tuple(int(r) for r in rows)))
-        if level == "error" and state is not None:
-            bad_states.add(state)
-
     blank_id = df["state_id"] == ""
     if blank_id.any():
-        flag("warning", "missing_state_id", "rows without state_id were ignored",
-             rows=df.loc[blank_id, "_line"])
-        df = df[~blank_id]
-
+        log.add("warning", "missing_state_id", "rows without state_id were ignored",
+                rows=df.loc[blank_id, "_line"])
+        df = df[~blank_id].reset_index(drop=True)
     for col in ("sequence", "wavelength_nm", quantity, *AXIS_COLUMNS):
         if col in df.columns:
             df[col + "_num"] = to_number(df[col])
+    return df
 
-    # Units: explicit, valid for the quantity, and single-valued within a state.
+
+def _rows_of(df: pd.DataFrame, mask: pd.Series) -> np.ndarray:
+    return df.loc[mask, "_line"].to_numpy()
+
+
+def _check_units(df: pd.DataFrame, quantity: str, log: _IssueLog) -> None:
+    """Units are explicit, valid for the quantity, and single-valued within a state."""
     allowed = VALUE_COLUMNS[quantity]
-    for sid, g in df.groupby("state_id", sort=False):
-        units = set(g["unit"])
-        if units - set(allowed) or len(units) != 1:
-            flag("error", "unit", f"unit must be one of {allowed} and the same for every row "
-                 f"of the state; found {sorted(units)}", sid, g["_line"])
+    by_state = df.groupby("state_id", sort=False)["unit"]
+    bad = by_state.nunique().ne(1) | ~by_state.first().isin(allowed)
+    for sid in bad[bad].index:
+        mask = df["state_id"] == sid
+        found = sorted(set(df.loc[mask, "unit"]))
+        log.add("error", "unit", f"unit must be one of {allowed} and the same for every row "
+                f"of the state; found {found}", sid, _rows_of(df, mask))
 
-    # Sequence: numeric, one value per state, not shared between states.
-    seq = {}
-    for sid, g in df.groupby("state_id", sort=False):
-        values = g["sequence_num"].dropna().unique()
-        if len(values) != 1 or g["sequence_num"].isna().any():
-            flag("error", "sequence", "sequence must be one number per state", sid, g["_line"])
-            seq[sid] = g["sequence_num"].min()
+
+def _check_sequence(df: pd.DataFrame, log: _IssueLog) -> pd.Series:
+    """One number per state, not shared between states. Returns state_id -> sequence."""
+    by_state = df.groupby("state_id", sort=False)["sequence_num"]
+    missing = df["sequence_num"].isna().groupby(df["state_id"], sort=False).any()
+    bad = by_state.nunique().ne(1) | missing
+    for sid in bad[bad].index:
+        log.add("error", "sequence", "sequence must be one number per state", sid,
+                _rows_of(df, df["state_id"] == sid))
+    sequence = by_state.min()
+    shared = sequence.dropna()
+    shared = shared[shared.duplicated(keep=False)]
+    for value, group in shared.groupby(shared, sort=False):
+        sids = list(group.index)
+        for sid in sids:
+            log.add("error", "shared_sequence", f"sequence {value:g} is shared by states {sids}", sid)
+    return sequence
+
+
+def _state_table(df: pd.DataFrame, sequence: pd.Series, log: _IssueLog) -> pd.DataFrame:
+    """One row per state with its metadata; contradictions within a state are errors."""
+    order = sequence.index
+    states = pd.DataFrame({"state_id": order, "sequence": sequence.to_numpy()})
+    for col in STATE_METADATA:
+        source = df[col + "_num"] if col + "_num" in df.columns else df[col].mask(df[col] == "")
+        by_state = source.groupby(df["state_id"], sort=False)
+        counts = by_state.nunique()
+        for sid in counts[counts > 1].index:
+            mask = df["state_id"] == sid
+            values = list(pd.unique(source[mask].dropna()))
+            log.add("error", "conflicting_metadata",
+                    f"{col} has several values within the state: {values}", sid, _rows_of(df, mask))
+        first = by_state.first().reindex(order).to_numpy()
+        if col in AXIS_COLUMNS:
+            states[col] = pd.to_numeric(first, errors="coerce")
         else:
-            seq[sid] = values[0]
-    by_seq: dict[float, list[str]] = {}
-    for sid, s in seq.items():
-        if not np.isnan(s):
-            by_seq.setdefault(s, []).append(sid)
-    for s, sids in by_seq.items():
-        if len(sids) > 1:
-            for sid in sids:
-                flag("error", "shared_sequence", f"sequence {s:g} is shared by states {sids}", sid)
+            states[col] = [UNREPORTED if pd.isna(v) else v for v in first]
+    no_axis = states[list(AXIS_COLUMNS)].isna().all(axis=1)
+    for sid in states.loc[no_axis, "state_id"]:
+        log.add("error", "no_axis", "state has neither potential_V nor time_s", sid)
+    return states
 
-    # State metadata must not contradict itself.
-    meta_rows = []
-    for sid, g in df.groupby("state_id", sort=False):
-        row = {"state_id": sid, "sequence": seq[sid]}
-        for col in STATE_METADATA:
-            source = g[col + "_num"] if col + "_num" in g.columns else g[col]
-            present = source.dropna()
-            present = present[present.astype(str) != ""]
-            distinct = present.unique()
-            if len(distinct) > 1:
-                flag("error", "conflicting_metadata",
-                     f"{col} has several values within the state: {list(distinct)}", sid, g["_line"])
-            if len(distinct):
-                row[col] = distinct[0]
-            else:
-                row[col] = np.nan if col in AXIS_COLUMNS else UNREPORTED
-        meta_rows.append(row)
-    states = pd.DataFrame(meta_rows)
-    for col in AXIS_COLUMNS:
-        if col not in states:
-            states[col] = np.nan
-    if states[[c for c in AXIS_COLUMNS]].isna().all(axis=1).any():
-        for sid in states.loc[states[list(AXIS_COLUMNS)].isna().all(axis=1), "state_id"]:
-            flag("error", "no_axis", "state has neither potential_V nor time_s", sid)
 
-    # Numeric values: invalid rows are reported and left out, which may open a spectral gap.
+def _drop_non_numeric(df: pd.DataFrame, quantity: str, log: _IssueLog) -> pd.DataFrame:
+    """Rows without a numeric wavelength or value are reported and left out (which may open
+    a spectral gap)."""
     invalid = ~np.isfinite(df["wavelength_nm_num"]) | ~np.isfinite(df[quantity + "_num"])
     for sid, g in df[invalid].groupby("state_id", sort=False):
-        flag("warning", "non_numeric", f"{len(g)} row(s) with a missing or non-numeric "
-             f"wavelength or {quantity} were left out", sid, g["_line"])
-    df = df[~invalid]
+        log.add("warning", "non_numeric", f"{len(g)} row(s) with a missing or non-numeric "
+                f"wavelength or {quantity} were left out", sid, g["_line"])
+    return df[~invalid]
 
-    measured: dict[str, pd.DataFrame] = {}
-    spectra: dict[str, np.ndarray] = {}
-    for sid, g in df.groupby("state_id", sort=False):
-        unit = next(iter(set(g["unit"])))
-        values = g[quantity + "_num"].to_numpy(float)
-        if quantity == "absorbance":
-            T = np.power(10.0, -values)
-        elif unit == "percent":
-            T = values / 100.0
-        else:
-            T = values
-        m = pd.DataFrame({"wavelength_nm": g["wavelength_nm_num"].to_numpy(float),
-                          "T": T, "_line": g["_line"].to_numpy()})
 
-        dup = m[m.duplicated("wavelength_nm", keep=False)]
-        if len(dup):
-            conflicting = dup.groupby("wavelength_nm")["T"].nunique() > 1
-            if conflicting.any():
-                wl = list(conflicting[conflicting].index)
-                flag("error", "conflicting_duplicate",
-                     f"different values at the same wavelength: {wl[:5]} nm", sid,
-                     dup[dup["wavelength_nm"].isin(wl)]["_line"])
+def _spectra(df: pd.DataFrame, states: pd.DataFrame, quantity: str, profile: Profile,
+             log: _IssueLog) -> tuple[dict[str, pd.DataFrame], dict[str, np.ndarray]]:
+    """Measured spectra (as transmittance fractions) and their resampling onto the profile."""
+    values = df[quantity + "_num"].to_numpy(float)
+    if quantity == "absorbance":
+        T = np.power(10.0, -values)
+    else:
+        T = np.where(df["unit"].to_numpy() == "percent", values / 100.0, values)
+    position = {sid: i for i, sid in enumerate(states["state_id"])}
+    df = df.assign(T=T, _state=df["state_id"].map(position))
+
+    key = ["_state", "wavelength_nm_num"]
+    repeated = df[df.duplicated(key, keep=False)]
+    if len(repeated):
+        differs = repeated.groupby(key)["T"].transform("nunique") > 1
+        for sid, g in repeated.groupby("state_id", sort=False):
+            conflict = g[differs.loc[g.index]]
+            if len(conflict):
+                wl = sorted(conflict["wavelength_nm_num"].unique().tolist())
+                log.add("error", "conflicting_duplicate",
+                        f"different values at the same wavelength: {wl[:5]} nm", sid,
+                        conflict["_line"])
             else:
-                flag("warning", "identical_duplicate", "identical repeated rows were merged", sid,
-                     dup["_line"])
-        m = m.drop_duplicates("wavelength_nm").sort_values("wavelength_nm", kind="stable")
-        measured[sid] = m[["wavelength_nm", "T"]].reset_index(drop=True)
+                log.add("warning", "identical_duplicate", "identical repeated rows were merged",
+                        sid, g["_line"])
+    df = df.drop_duplicates(key).sort_values(key, kind="stable")
 
-        meta = states.loc[states["state_id"] == sid].iloc[0]
-        relative = meta["optical_reference"] not in ABSOLUTE_REFERENCES | {UNREPORTED}
-        if (m["T"] < -ABSOLUTE_T_TOLERANCE).any():
-            flag("error", "negative_T", "transmittance below zero beyond instrument noise", sid,
-                 m.loc[m["T"] < -ABSOLUTE_T_TOLERANCE, "_line"])
-        high = m["T"] > 1 + ABSOLUTE_T_TOLERANCE
+    codes = df["_state"].to_numpy()
+    starts = np.flatnonzero(np.r_[True, codes[1:] != codes[:-1]]) if len(codes) else []
+    ends = np.r_[starts[1:], len(codes)] if len(codes) else []
+    wl_all = df["wavelength_nm_num"].to_numpy(float)
+    T_all = df["T"].to_numpy(float)
+    lines_all = df["_line"].to_numpy()
+    reference = dict(zip(states["state_id"], states["optical_reference"]))
+    ids = states["state_id"].to_numpy()
+
+    measured, spectra = {}, {}
+    for start, end in zip(starts, ends):
+        sid = ids[codes[start]]
+        wl, T, lines = wl_all[start:end], T_all[start:end], lines_all[start:end]
+        measured[sid] = pd.DataFrame({"wavelength_nm": wl, "T": T})
+        ref = reference[sid]
+        relative = ref not in ABSOLUTE_REFERENCES | {UNREPORTED}
+        low = T < -ABSOLUTE_T_TOLERANCE
+        if low.any():
+            log.add("error", "negative_T", "transmittance below zero beyond instrument noise", sid,
+                    lines[low])
+        high = T > 1 + ABSOLUTE_T_TOLERANCE
         if high.any():
             if relative:
-                flag("warning", "relative_above_one", "transmittance relative to "
-                     f"'{meta['optical_reference']}' exceeds 1; check the optical reference", sid,
-                     m.loc[high, "_line"])
+                log.add("warning", "relative_above_one", f"transmittance relative to '{ref}' "
+                        "exceeds 1; check the optical reference", sid, lines[high])
             else:
-                flag("error", "T_above_one", "absolute transmittance above 1 beyond instrument "
-                     "noise; check the unit (percent vs fraction) and the reference", sid,
-                     m.loc[high, "_line"])
+                log.add("error", "T_above_one", "absolute transmittance above 1 beyond instrument "
+                        "noise; check the unit (percent vs fraction) and the reference", sid,
+                        lines[high])
         if relative:
-            flag("warning", "relative", f"transmittance is relative to "
-                 f"'{meta['optical_reference']}', not to air", sid)
-
-        reason = coverage_problem(m["wavelength_nm"].to_numpy(), profile)
+            log.add("warning", "relative", f"transmittance is relative to '{ref}', not to air", sid)
+        reason = coverage_problem(wl, profile)
         if reason:
-            flag("error", "coverage", reason, sid)
-        if sid not in bad_states:
-            spectra[sid] = np.interp(profile.wavelengths, m["wavelength_nm"], m["T"])
-
-    for sid in states["state_id"]:
-        if sid not in measured:
-            flag("error", "no_data", "no numeric spectral data", sid)
-    for sid in bad_states:
-        spectra.pop(sid, None)
-
-    states["status"] = np.where(states["state_id"].isin(list(spectra)), "ok", "not computed")
-    states = states.sort_values("sequence", kind="stable", na_position="last").reset_index(drop=True)
-    return Series(states, spectra, measured, issues, profile, quantity)
+            log.add("error", "coverage", reason, sid)
+        if sid not in log.bad:
+            spectra[sid] = np.interp(profile.wavelengths, wl, T)
+    return measured, spectra
 
 
 def coverage_problem(wavelengths: np.ndarray, profile: Profile) -> str | None:

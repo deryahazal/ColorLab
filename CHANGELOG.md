@@ -2,6 +2,16 @@
 
 ## Unreleased (0.1.0.dev0)
 
+- Fix: data-quality issues now report the real line in the file. Comment and blank lines
+  in long CSVs, and blank rows above the header of wide tables, no longer shift the numbers;
+  for wide tables the line points into the original table.
+- Fix: wide tables that start with blank lines (common in instrument exports) are read.
+- Faster reading and computing of large series: CSVs go through pandas' C parser (with a
+  csv-module fallback for ragged rows and quoted line breaks), the importer checks run on
+  the whole table at once, and white points are cached. On a 600-state, 1 nm series reading
+  is about 10 times and computing 20-40 times faster.
+- `read_series` is split into one function per data-quality rule.
+
 - CIE 1964 10° observer (`--observer 10`) and the full 360–830 nm / 1 nm profile
   (`--profile full`); D65 extended above 780 nm from the daylight basis functions,
   illuminant A from its formula.

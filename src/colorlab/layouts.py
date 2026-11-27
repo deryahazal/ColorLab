@@ -32,7 +32,7 @@ import pandas as pd
 
 from .core import VISIBLE, Profile
 from .importer import AXIS_COLUMNS, VALUE_COLUMNS, DataContractError, Series, read_csv_text, \
-    read_rows, read_series, to_number
+    read_grid, read_series, to_number
 
 LAYOUTS = ("long", "shared", "pairs")
 EXCEL_SUFFIXES = (".xlsx", ".xlsm", ".xls")
@@ -68,10 +68,12 @@ def read_table(source, name: str | None = None, sheet: str | int | None = 0,
         except ImportError as error:
             raise DataContractError("reading Excel files needs openpyxl: "
                                     "py -m pip install openpyxl") from error
-        return frame.fillna("")
+        frame = frame.fillna("")
+        frame.index = frame.index + (2 if header else 1)  # spreadsheet row numbers
+        return frame
     if header:
         return read_csv_text(source)
-    return pd.DataFrame(read_rows(source), dtype=str)
+    return read_grid(source)  # index = line in the file
 
 
 def parse_axis(header: str, axis: str) -> float:
@@ -125,8 +127,13 @@ def _data_rows(column: pd.Series) -> np.ndarray:
     return np.array(rows, dtype=int)
 
 
-def wide_to_long(raw: pd.DataFrame, options: WideOptions) -> pd.DataFrame:
-    """Convert a headerless wide table (as from :func:`read_table`) to the long format."""
+def wide_to_long(raw: pd.DataFrame, options: WideOptions,
+                 with_lines: bool = False) -> pd.DataFrame:
+    """Convert a headerless wide table (as from :func:`read_table`) to the long format.
+
+    The header is the first non-empty row. With ``with_lines`` the result keeps a '_line'
+    column (the table's row label, i.e. the line in the file) so that data-quality issues
+    point into the original table."""
     if options.layout not in ("shared", "pairs"):
         raise DataContractError(f"layout must be 'shared' or 'pairs', got {options.layout!r}")
     if options.quantity not in VALUE_COLUMNS:
@@ -138,9 +145,13 @@ def wide_to_long(raw: pd.DataFrame, options: WideOptions) -> pd.DataFrame:
         raise DataContractError(f"axis must be one of {AXIS_COLUMNS}")
 
     raw = raw.fillna("").astype(str)
-    headers = raw.iloc[0].str.strip().tolist()
-    body = raw.iloc[1:].reset_index(drop=True)
-    states = []  # (header, wavelengths, values)
+    filled = raw.apply(lambda row: row.str.strip().ne("").any(), axis=1).to_numpy()
+    if not filled.any():
+        raise DataContractError("the table is empty")
+    first = int(np.argmax(filled))
+    headers = raw.iloc[first].str.strip().tolist()
+    body = raw.iloc[first + 1:]
+    states = []  # (header, wavelengths, values, file lines)
     if options.layout == "shared":
         wl_col = next((i for i, h in enumerate(headers)
                        if re.search(r"wave|nm|λ|lambda", h, re.IGNORECASE)), 0)
@@ -148,24 +159,26 @@ def wide_to_long(raw: pd.DataFrame, options: WideOptions) -> pd.DataFrame:
         if not rows.size:
             raise DataContractError("no numeric wavelengths found")
         wavelengths = to_number(body.iloc[rows, wl_col]).to_numpy()
+        lines = body.index.to_numpy()[rows]
         for j, h in enumerate(headers):
             if j != wl_col and h:
-                states.append((h, wavelengths, to_number(body.iloc[rows, j]).to_numpy()))
+                states.append((h, wavelengths, to_number(body.iloc[rows, j]).to_numpy(), lines))
     else:
         for j in range(0, len(headers) - 1, 2):
             if not headers[j]:
                 continue
             rows = _data_rows(body.iloc[:, j])
             states.append((headers[j], to_number(body.iloc[rows, j]).to_numpy(),
-                           to_number(body.iloc[rows, j + 1]).to_numpy()))
+                           to_number(body.iloc[rows, j + 1]).to_numpy(),
+                           body.index.to_numpy()[rows]))
     if not states:
         raise DataContractError("no state columns found under the header row")
 
-    axis_values = [parse_axis(h, options.axis) for h, _, _ in states]
+    axis_values = [parse_axis(h, options.axis) for h, _, _, _ in states]
     branches, cycles = (infer_branches(axis_values) if options.infer_branches
                         else ([""] * len(states), [""] * len(states)))
     frames = []
-    for seq, ((header, wl, values), axis_value, branch, cycle) in enumerate(
+    for seq, ((header, wl, values, lines), axis_value, branch, cycle) in enumerate(
             zip(states, axis_values, branches, cycles), start=1):
         keep = np.isfinite(wl)  # missing values stay NaN and are reported by read_series
         frame = pd.DataFrame({
@@ -174,6 +187,8 @@ def wide_to_long(raw: pd.DataFrame, options: WideOptions) -> pd.DataFrame:
             options.axis: axis_value, "branch": branch, "cycle": cycle,
             "column_header": header,
         })
+        if with_lines:
+            frame["_line"] = lines[keep]
         frames.append(frame)
     long = pd.concat(frames, ignore_index=True)
     for key, value in options.metadata.items():
@@ -189,4 +204,5 @@ def load_series(source, name: str | None = None, options: WideOptions | None = N
         if isinstance(source, pd.DataFrame):
             return read_series(source, profile)
         return read_series(read_table(source, name, sheet, header=True), profile)
-    return read_series(wide_to_long(read_table(source, name, sheet), options), profile)
+    return read_series(wide_to_long(read_table(source, name, sheet), options, with_lines=True),
+                       profile)

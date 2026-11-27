@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .core import (FULL, VISIBLE, Settings, XYZ_to_Lab, chromaticity, delta_E, display_colour,
+from .core import (FULL, VISIBLE, Settings, XYZ_to_Lab, chromaticity, delta_E, display_colours,
                    dominant_wavelength, luminous_transmittance, spectra_to_XYZ, white_xy)
 from .importer import Series, spectra_on
 
@@ -31,50 +31,52 @@ def compute(series: Series, settings: Settings = Settings(),
         out[col] = np.nan
     out["srgb_hex"] = ""
     out["out_of_srgb_gamut"] = False
-    out["note"] = ""
-    for sid in out["state_id"]:
-        problems = [i.message for i in series.issues_for(sid) if i.level == "error"]
-        if problems:
-            out.loc[out["state_id"] == sid, "note"] = "; ".join(problems)
+    errors: dict[str, list[str]] = {}
+    for issue in series.issues:
+        if issue.level == "error" and issue.state_id is not None:
+            errors.setdefault(issue.state_id, []).append(issue.message)
+    out["note"] = [("; ".join(errors[s]) if s in errors else "") for s in out["state_id"]]
 
     if not ids:
         out["reference_state"] = ""
         return out
-
     if reference is None:
         reference = ids[0]
     if reference not in ids:
         raise ValueError(f"reference state {reference!r} has no computed colour")
 
-    T = np.stack([series.spectra[s] for s in ids])
+    rows = np.flatnonzero(out["state_id"].isin(ids).to_numpy())  # same order as ids
+    T = np.stack([series.spectra[s] for s in out["state_id"].iloc[rows]])
     XYZ = np.atleast_2d(spectra_to_XYZ(T, settings))
     lab = np.atleast_2d(XYZ_to_Lab(XYZ, settings))
-    index = out.set_index("state_id").index
-    rows = [index.get_loc(s) for s in ids]
-    out.loc[rows, ["X", "Y", "Z"]] = XYZ
-    out.loc[rows, ["L*", "a*", "b*"]] = lab
     xy = np.atleast_2d(chromaticity(XYZ))
-    out.loc[rows, ["x", "y"]] = xy
-    out.loc[rows, "luminous_T"] = luminous_transmittance(XYZ)
     white = white_xy(settings)
-    for r, point in zip(rows, xy):
-        out.loc[r, ["dominant_wavelength_nm", "excitation_purity"]] =             dominant_wavelength(point, white, settings.observer)
-    for r, xyz in zip(rows, XYZ):
-        swatch = display_colour(xyz, settings)
-        out.loc[r, "srgb_hex"] = swatch.hex
-        out.loc[r, "out_of_srgb_gamut"] = swatch.out_of_gamut
+    dominant = np.array([dominant_wavelength(p, white, settings.observer) for p in xy])
+    swatches = display_colours(XYZ, settings)
 
-    ref_row = out.loc[out["state_id"] == reference].iloc[0]
-    ref_lab = ref_row[["L*", "a*", "b*"]].to_numpy(float)
-    for r in rows:
-        mismatch = [c for c in COMPARABILITY if out.loc[r, c] != ref_row[c]]
-        if mismatch:
-            out.loc[r, "note"] = f"not compared with reference: different {', '.join(mismatch)}"
-            continue
-        lab_r = out.loc[r, ["L*", "a*", "b*"]].to_numpy(float)
-        out.loc[r, "dE00"] = float(delta_E(ref_lab, lab_r, "dE00"))
-        out.loc[r, "dEab"] = float(delta_E(ref_lab, lab_r, "dEab"))
-        out.loc[r, "d_luminous_T"] = out.loc[r, "luminous_T"] - ref_row["luminous_T"]
+    col = out.columns.get_loc
+    out.iloc[rows, [col("X"), col("Y"), col("Z")]] = XYZ
+    out.iloc[rows, [col("L*"), col("a*"), col("b*")]] = lab
+    out.iloc[rows, [col("x"), col("y")]] = xy
+    out.iloc[rows, col("luminous_T")] = luminous_transmittance(XYZ)
+    out.iloc[rows, [col("dominant_wavelength_nm"), col("excitation_purity")]] = dominant
+    out.iloc[rows, col("srgb_hex")] = [s.hex for s in swatches]
+    out.iloc[rows, col("out_of_srgb_gamut")] = [s.out_of_gamut for s in swatches]
+
+    ref = out.loc[out["state_id"] == reference].iloc[0]
+    differs = {c: (out[c].iloc[rows] != ref[c]).to_numpy() for c in COMPARABILITY}
+    comparable = ~np.any(np.stack(list(differs.values())), axis=0)
+    for i in np.flatnonzero(~comparable):
+        names = [c for c in COMPARABILITY if differs[c][i]]
+        out.iloc[rows[i], col("note")] = f"not compared with reference: different {', '.join(names)}"
+    same = rows[comparable]
+    if same.size:
+        ref_lab = ref[["L*", "a*", "b*"]].to_numpy(float)
+        lab_same = lab[comparable]
+        out.iloc[same, col("dE00")] = np.atleast_1d(delta_E(ref_lab, lab_same, "dE00"))
+        out.iloc[same, col("dEab")] = np.atleast_1d(delta_E(ref_lab, lab_same, "dEab"))
+        out.iloc[same, col("d_luminous_T")] = (out["luminous_T"].iloc[same].to_numpy()
+                                               - ref["luminous_T"])
     out["reference_state"] = reference
     return out
 
