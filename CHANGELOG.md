@@ -35,7 +35,7 @@ First release.
 - CIE 1964 10° observer (`--observer 10`) and the full 360-830 nm / 1 nm profile
   (`--profile full`); D65 extended above 780 nm from the daylight basis functions,
   illuminant A from its formula.
-- Profile check (`--profile-check`, `profile_check.csv`, app expander): ΔE00 between the
+- Profile check (`--profile-check`, `profile_check.csv`, a section in the app): ΔE00 between the
   full and the visible profile for every state measured densely enough.
 - New example `hysteresis_scan_360-830nm_1nm.csv`.
 - D65 checked against the official CIE 1 nm dataset (optional test, `COLORLAB_CIE_D65`):
