@@ -20,6 +20,7 @@ from colorlab.export import settings_record
 from colorlab.figures import FORMATS, build_all, render
 from colorlab.importer import AXIS_COLUMNS, VALUE_COLUMNS, DataContractError, spectra_on
 from colorlab.layouts import LAYOUTS, WideOptions, load_series, read_table, wide_to_long
+from colorlab.report import build_report
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 LAYOUT_NAMES = {"long": "Long table", "shared": "Wide table, one wavelength column",
@@ -310,6 +311,12 @@ if options:
     d3.download_button("series_long.csv",
                        wide_to_long(read_table(raw, name), options).to_csv(index=False),
                        file_name="series_long.csv", mime="text/csv")
+
+if st.button("Prepare report", key="report_on"):
+    check = profile_check(series, settings) if full_capable else None
+    report = build_report(series, settings, results, record=record, pairs=pairs, check=check)
+    st.download_button("report.html", report, file_name="colorlab_report.html",
+                       mime="text/html")
 
 fmt = st.radio("Figure format", FORMATS, horizontal=True, key="fig_fmt")
 if st.button("Prepare figures", key="fig_on"):

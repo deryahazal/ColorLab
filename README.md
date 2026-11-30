@@ -23,7 +23,8 @@ and every assumption written down.
 - **Colour of every state**: L\*a\*b\*, CIEDE2000, xy, dominant wavelength, luminous transmittance
 - **Hysteresis in colour**: forward vs reverse ΔE00 at each potential, never interpolated
 - **Checks that never guess**: declared units, no clipping, no extrapolation, the file line of every issue
-- **Reproducible output**: CSV results, `settings.json` with the input hash, SVG/PDF/PNG figures
+- **Reproducible output**: CSV results, `settings.json` with the input hash, SVG/PDF/PNG figures,
+  and a single-file HTML report with methods, results and references
 - **Your files as they are**: long CSV or instrument exports (CSV/Excel, one column per potential)
 
 D65 or A · 2° or 10° observer · 380–780 nm / 5 nm or 360–830 nm / 1 nm
@@ -33,7 +34,7 @@ D65 or A · 2° or 10° observer · 380–780 nm / 5 nm or 360–830 nm / 1 nm
 ```
 py -m pip install -e ".[app]"
 py -m streamlit run app/streamlit_app.py
-py -m colorlab analyze examples/hysteresis_scan.csv --out results --figures svg
+py -m colorlab analyze examples/hysteresis_scan.csv --out results --figures svg --report
 ```
 
 Options, outputs and instrument formats: [docs/usage.md](docs/usage.md).

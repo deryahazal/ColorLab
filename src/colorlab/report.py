@@ -1,0 +1,606 @@
+"""Single-file HTML report of one analysis.
+
+The report is written in the register of the methods and results sections of a paper:
+what was measured, how colour was computed (with the standards it follows), what came
+out, which data were set aside and why, and what is needed to repeat the calculation.
+Every number in it is taken from the same tables that are exported as CSV, so the report
+never states a value that the exported files do not contain.
+
+The file is self-contained: styles are inline and figures are embedded as SVG data, so it
+opens offline and can be archived or sent as one attachment. Figures need matplotlib
+(the ``figures`` extra); without it the report is still written and says so.
+"""
+
+from __future__ import annotations
+
+import base64
+import html
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from . import __version__
+from .analysis import hysteresis_summary
+from .core import ILLUMINANT_SOURCES, OBSERVER_10, Settings
+from .importer import UNREPORTED, Series
+
+REFERENCES = {
+    "cie15": "CIE (2018). <i>CIE 015:2018 Colorimetry</i>, 4th ed. Vienna: CIE. "
+             '<a href="https://doi.org/10.25039/TR.015.2018">doi:10.25039/TR.015.2018</a>',
+    "iso11664-3": "ISO/CIE 11664-3:2019. <i>Colorimetry — Part 3: CIE tristimulus values.</i> "
+                  '<a href="https://doi.org/10.25039/DS11664-3.2019">'
+                  "doi:10.25039/DS11664-3.2019</a>",
+    "luo2001": "Luo, M. R., Cui, G. and Rigg, B. (2001). The development of the CIE 2000 "
+               "colour-difference formula: CIEDE2000. <i>Color Research &amp; Application</i>, "
+               '26(5), 340–350. <a href="https://doi.org/10.1002/col.1049">doi:10.1002/col.1049</a>',
+    "sharma2005": "Sharma, G., Wu, W. and Dalal, E. N. (2005). The CIEDE2000 color-difference "
+                  "formula: implementation notes, supplementary test data, and mathematical "
+                  "observations. <i>Color Research &amp; Application</i>, 30(1), 21–30. "
+                  '<a href="https://doi.org/10.1002/col.20070">doi:10.1002/col.20070</a>',
+    "iso9050": "ISO 9050:2003. <i>Glass in building — Determination of light transmittance, "
+               "solar direct transmittance, total solar energy transmittance, ultraviolet "
+               "transmittance and related glazing factors.</i> Geneva: ISO.",
+    "colour": "Mansencal, T., Mauderer, M., Parsons, M. et al. <i>Colour</i> (colour-science), "
+              "version {version}. "
+              '<a href="https://www.colour-science.org/">https://www.colour-science.org/</a>',
+}
+
+CSS = """
+@page { size: A4; margin: 20mm 18mm; }
+:root { color-scheme: light; }
+body { font-family: "Charter", "Georgia", "Times New Roman", serif; font-size: 11pt;
+       line-height: 1.5; color: #111; background: #fff; margin: 0; }
+main { max-width: 46em; margin: 0 auto; padding: 2.5em 1.5em 4em; }
+h1 { font-size: 1.6em; line-height: 1.25; margin: 0 0 0.3em; font-weight: 600; }
+h2 { font-size: 1.2em; margin: 2em 0 0.6em; font-weight: 600; }
+h3 { font-size: 1.02em; margin: 1.5em 0 0.4em; font-weight: 600; font-style: italic; }
+p { margin: 0 0 0.8em; text-align: justify; hyphens: auto; }
+.meta { color: #444; font-size: 0.92em; margin-bottom: 1.6em; }
+.abstract { border-top: 1px solid #111; border-bottom: 1px solid #111; padding: 0.8em 0;
+            margin: 1.2em 0 1.8em; }
+.abstract p { margin: 0; }
+.abstract strong { font-variant: small-caps; letter-spacing: 0.04em; }
+table { border-collapse: collapse; width: 100%; margin: 0.4em 0 1.4em; font-size: 0.86em;
+        font-variant-numeric: tabular-nums; }
+caption { caption-side: top; text-align: left; font-size: 0.95em; padding-bottom: 0.4em; }
+thead th { border-top: 1.5px solid #111; border-bottom: 0.75px solid #111; }
+tbody tr:last-child td { border-bottom: 1.5px solid #111; }
+th, td { padding: 0.25em 0.5em; text-align: right; vertical-align: top; }
+th:first-child, td:first-child, td.text, th.text { text-align: left; }
+td.text { white-space: normal; }
+.swatch { display: inline-block; width: 1.4em; height: 0.9em; border: 0.5px solid #333;
+          vertical-align: middle; }
+figure { margin: 1.2em 0 1.6em; break-inside: avoid; }
+figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+figcaption { font-size: 0.92em; margin-top: 0.5em; }
+.label { font-weight: 600; }
+.note { font-size: 0.92em; color: #333; }
+code, pre { font-family: "Consolas", "SFMono-Regular", monospace; font-size: 0.85em; }
+pre { white-space: pre-wrap; word-break: break-all; background: #f6f6f4; padding: 0.8em;
+      border: 0.5px solid #ccc; }
+dl.settings { display: grid; grid-template-columns: max-content 1fr; gap: 0.2em 1.2em;
+              font-size: 0.9em; margin: 0.4em 0 1.2em; }
+dl.settings dt { font-weight: 600; }
+dl.settings dd { margin: 0; overflow-wrap: anywhere; }
+ol.refs { padding-left: 1.6em; font-size: 0.9em; }
+ol.refs li { margin-bottom: 0.4em; }
+a { color: #1a4f8a; }
+@media print { main { padding: 0; max-width: none; } a { color: inherit; text-decoration: none; }
+               details { display: none; } h2 { break-after: avoid; } }
+"""
+
+
+def _e(value) -> str:
+    """Escape anything that comes from the input file before it is placed in the page."""
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def _isnan(value) -> bool:
+    return value is None or (isinstance(value, (float, np.floating)) and np.isnan(value))
+
+
+def _num(value, digits: int = 2) -> str:
+    return "–" if _isnan(value) else f"{value:.{digits}f}"
+
+
+def _signed(value, digits: int = 2) -> str:
+    """Signed number with a true minus sign, for differences."""
+    return "–" if _isnan(value) else f"{value:+.{digits}f}".replace("-", "−")
+
+
+def _minus(text: str) -> str:
+    return text.replace("-", "−")
+
+
+def _g(value) -> str:
+    return "" if _isnan(value) else _minus(f"{value:g}")
+
+
+def _axis(results: pd.DataFrame) -> str | None:
+    """The independent variable of the series: potential, time, or none."""
+    for column in ("potential_V", "time_s"):
+        if results[column].notna().all():
+            return column
+    return None
+
+
+def _table(headers: list[str], rows: list[list[str]], caption: str,
+           text_columns: tuple[int, ...] = (0,)) -> str:
+    """A three-rule table. Cells are already escaped/formatted HTML."""
+    text = ' class="text"'
+    head = "".join(f'<th{text if i in text_columns else ""} scope="col">{h}</th>'
+                   for i, h in enumerate(headers))
+    body = "".join("<tr>" + "".join(
+        f'<td{text if i in text_columns else ""}>{c}</td>' for i, c in enumerate(r))
+        + "</tr>" for r in rows)
+    return (f"<table><caption>{caption}</caption><thead><tr>{head}</tr></thead>"
+            f"<tbody>{body}</tbody></table>")
+
+
+def _figures(series: Series, results: pd.DataFrame, settings: Settings,
+             pairs: pd.DataFrame | None) -> dict[str, str] | None:
+    """{name: data URI} for every applicable figure, or None without matplotlib."""
+    try:
+        from .figures import build_all, render
+        figures = build_all(series, results, settings, pairs)
+    except ImportError:
+        return None
+    return {name: "data:image/svg+xml;base64," + base64.b64encode(render(fig, "svg")).decode("ascii")
+            for name, fig in figures.items()}
+
+
+class _Counter:
+    """Numbers tables and figures in the order they are placed in the text."""
+
+    def __init__(self) -> None:
+        self.table = 0
+        self.figure = 0
+
+    def next_table(self) -> int:
+        self.table += 1
+        return self.table
+
+    def next_figure(self) -> int:
+        self.figure += 1
+        return self.figure
+
+
+def _figure(uri: str, number: int, caption: str, alt: str) -> str:
+    return (f'<figure><img src="{uri}" alt="{_e(alt)}">'
+            f'<figcaption><span class="label">Figure {number}.</span> {caption}</figcaption></figure>')
+
+
+def _observer_name(settings: Settings) -> str:
+    return ("CIE 1964 10° supplementary standard colorimetric observer"
+            if settings.observer == OBSERVER_10 else "CIE 1931 2° standard colorimetric observer")
+
+
+def _quantity_sentence(series: Series) -> str:
+    if series.quantity == "absorbance":
+        return ("The input contained decadic absorbance <i>A</i>, which was converted to "
+                "transmittance by <i>T</i> = 10<sup>−<i>A</i></sup>; no other correction "
+                "(for reflection or scattering losses) was applied.")
+    return "The input contained transmittance spectra, used as supplied."
+
+
+def _unique(states: pd.DataFrame, column: str) -> list[str]:
+    values = [v for v in states[column].dropna().astype(str).unique() if v and v != UNREPORTED]
+    return values
+
+
+def _data_section(series: Series, results: pd.DataFrame, record: dict) -> str:
+    states = series.states
+    n_total, n_ok = len(results), int((results["status"] == "ok").sum())
+    axis = _axis(results)
+    parts = []
+    file_name = record["input"].get("file")
+    digest = record["input"].get("sha256")
+    source = (f"The analysed file was <code>{_e(file_name)}</code>"
+              + (f" (SHA-256 <code>{_e(digest[:16])}…</code>, full value in Section 5)"
+                 if digest else "") + ". ") if file_name else ""
+    sentence = (f"{source}It describes {n_total} spectral state{'s' if n_total != 1 else ''}, "
+                f"of which {n_ok} {'were' if n_ok != 1 else 'was'} suitable for colour "
+                "computation.")
+    if axis == "potential_V":
+        sentence += (f" The applied potential ranged from {_g(results['potential_V'].min())} to "
+                     f"{_g(results['potential_V'].max())} V")
+        references = _unique(states, "potential_reference")
+        sentence += (f" (vs. {_e(', '.join(references))})." if references else
+                     "; the reference electrode was not reported.")
+    elif axis == "time_s":
+        sentence += (f" The states span {_g(results['time_s'].min())} to "
+                     f"{_g(results['time_s'].max())} s.")
+    parts.append(f"<p>{sentence}</p>")
+
+    branches = set(results["branch"]) - {UNREPORTED}
+    cycles = _unique(states, "cycle")
+    if branches:
+        inferred = (record["input"].get("import_options") or {}).get("infer_branches")
+        parts.append("<p>Scan direction was "
+                     + ("derived from the order of the applied potentials" if inferred
+                        else "declared in the file")
+                     + f"; the series contains {_e(' and '.join(sorted(branches)))} branches"
+                     + (f" over {len(cycles)} cycle{'s' if len(cycles) != 1 else ''}" if cycles
+                        else "") + ".</p>")
+
+    optical = _unique(states, "optical_reference")
+    geometry = _unique(states, "geometry")
+    detail = []
+    if optical:
+        detail.append(f"optical reference (100 % line): {_e(', '.join(optical))}")
+    if geometry:
+        detail.append(f"measurement geometry: {_e(', '.join(geometry))}")
+    text = _quantity_sentence(series)
+    if detail:
+        text += " Reported " + "; ".join(detail) + "."
+    else:
+        text += " Neither the optical reference nor the measurement geometry was reported."
+    parts.append(f"<p>{text}</p>")
+    return "".join(parts)
+
+
+def _method_section(settings: Settings) -> str:
+    p = settings.profile
+    observer = _observer_name(settings)
+    tau = ("With CIE standard illuminant D65 and the 2° observer, whose <i>ȳ</i>(λ) equals the "
+           "photopic luminous efficiency <i>V</i>(λ), <i>Y</i>/100 is the luminous transmittance "
+           "<i>τ</i><sub>v</sub> defined in ISO 9050 [5], here evaluated on the computation grid."
+           if settings.is_tau_v else
+           f"Because the calculation uses illuminant {_e(settings.illuminant)} and the "
+           f"{_e(settings.observer_label)} observer, <i>Y</i>/100 is an illuminant-weighted "
+           "luminous transmittance and not the <i>τ</i><sub>v</sub> of ISO 9050 [5], which "
+           "requires D65 and the 2° observer.")
+    return f"""
+<p>Tristimulus values were computed by weighted-ordinate summation on a uniform grid from
+{p.start:g} to {p.end:g} nm in steps of {p.step:g} nm, following CIE 015:2018 [1] and
+ISO/CIE 11664-3:2019 [2]:</p>
+<p style="text-align:center"><i>X</i> = <i>k</i> Σ <i>T</i>(λ) <i>S</i>(λ) <i>x̄</i>(λ) Δλ,
+&nbsp; <i>k</i> = 100 / Σ <i>S</i>(λ) <i>ȳ</i>(λ) Δλ,</p>
+<p>and likewise for <i>Y</i> and <i>Z</i>, where <i>T</i> is the spectral transmittance,
+<i>S</i> the relative spectral power distribution of CIE standard illuminant
+{_e(settings.illuminant)}, and <i>x̄</i>, <i>ȳ</i>, <i>z̄</i> the colour-matching functions of
+the {observer}. The illuminant was taken from the following source:
+{_e(ILLUMINANT_SOURCES[settings.illuminant])}. The colour-matching functions are tabulated at
+1 nm, so every grid point is a tabulated value. Measured spectra were resampled onto the grid
+by linear interpolation; a state was computed only if its measurement covered the whole grid
+without any gap wider than one grid step, so interpolation never bridges more than
+{p.step:g} nm. Values are not extrapolated.</p>
+<p>The reference white was the perfect transmitter (<i>T</i> = 1) under the same illuminant,
+observer and grid, so that it has <i>Y</i> = 100. CIELAB coordinates <i>L</i>*, <i>a</i>*,
+<i>b</i>* were obtained relative to this white [1]. Colour differences from the reference
+state are given as CIEDE2000, Δ<i>E</i><sub>00</sub>, with parametric factors
+<i>k</i><sub>L</sub> = <i>k</i><sub>C</sub> = <i>k</i><sub>H</sub> = 1 [3, 4], and as the
+CIE 1976 difference Δ<i>E</i>*<sub>ab</sub>. Only states that share the optical reference and
+measurement geometry of the reference state were compared with it. Chromaticity coordinates
+<i>x</i>, <i>y</i> were derived from <i>X</i>, <i>Y</i>, <i>Z</i>; the dominant wavelength and
+excitation purity were found by intersecting the ray from the white point through each
+chromaticity with the spectral locus, and complementary wavelengths of purple colours are
+reported as negative values. {tau}</p>
+<p>Colour swatches are approximate sRGB renderings for the screen (Bradford adaptation to
+D65); colours outside the sRGB gamut are clipped for display only. No reported value is
+derived from the swatches. Calculations used ColorLab {_e(__version__)} with colour-science
+[6] for the tabulated colorimetric data and the CIELAB and colour-difference formulae.</p>
+"""
+
+
+def _summary(results: pd.DataFrame, settings: Settings, pairs: pd.DataFrame | None,
+             series: Series) -> str:
+    ok = results[results["status"] == "ok"]
+    n_total, n_ok = len(results), len(ok)
+    if not n_ok:
+        return (f"<p><strong>Summary.</strong> None of the {n_total} states yielded a colour; "
+                "the reasons are listed in Section 4.</p>")
+    reference = ok.loc[ok["state_id"] == ok["reference_state"]].iloc[0]
+    text = (f"<p><strong>Summary.</strong> Colour coordinates were computed for {n_ok} of "
+            f"{n_total} states under illuminant {_e(settings.illuminant)} with the "
+            f"{_e(settings.observer_label)} observer ({settings.profile.start:g}–"
+            f"{settings.profile.end:g} nm, {settings.profile.step:g} nm). ")
+    text += (f"The reference state {_e(reference['state_id'])} has <i>L</i>* = "
+             f"{_num(reference['L*'])}, <i>a</i>* = {_minus(_num(reference['a*']))}, "
+             f"<i>b</i>* = {_minus(_num(reference['b*']))}. ")
+    others = ok[(ok["state_id"] != reference["state_id"]) & ok["dE00"].notna()]
+    if len(others):
+        far = others.loc[others["dE00"].idxmax()]
+        text += (f"The largest difference from it is Δ<i>E</i><sub>00</sub> = "
+                 f"{_num(far['dE00'])} (state {_e(far['state_id'])}"
+                 + (f", {_g(far['potential_V'])} V" if not _isnan(far["potential_V"]) else "")
+                 + "). ")
+    lum = "<i>τ</i><sub>v</sub>" if settings.is_tau_v else "the luminous transmittance <i>Y</i>/100"
+    text += (f"Across the series {lum} ranges from {_num(100 * ok['luminous_T'].min(), 1)} % "
+             f"to {_num(100 * ok['luminous_T'].max(), 1)} %. ")
+    summary = hysteresis_summary(pairs) if pairs is not None else None
+    if summary:
+        text += (f"At equal potential, forward and reverse scans differ by up to "
+                 f"Δ<i>E</i><sub>00</sub> = {_num(summary['max_dE00'])} at "
+                 f"{_g(summary['at_potential_V'])} V (cycle {_e(summary['cycle'])}), with a mean "
+                 f"of {_num(summary['mean_dE00'])} over {summary['pairs']} matched potentials. ")
+    errors = n_total - n_ok
+    warnings = sum(1 for i in series.issues if i.level == "warning")
+    if errors or warnings:
+        text += ("Section 4 lists "
+                 + " and ".join(x for x in (f"{errors} excluded state{'s' if errors != 1 else ''}"
+                                            if errors else "",
+                                            f"{warnings} warning{'s' if warnings != 1 else ''}"
+                                            if warnings else "") if x) + ".")
+    return text.strip() + "</p>"
+
+
+def _coordinates_table(results: pd.DataFrame, settings: Settings, number: int) -> str:
+    axis = _axis(results)
+    has_branch = (results["branch"] != UNREPORTED).any()
+    tau = "<i>τ</i><sub>v</sub> (%)" if settings.is_tau_v else "<i>Y</i> (%)"
+    headers = ["No.", "State"]
+    if axis:
+        headers.append("<i>E</i> (V)" if axis == "potential_V" else "<i>t</i> (s)")
+    if has_branch:
+        headers.append("Branch")
+    headers += ["", "<i>L</i>*", "<i>a</i>*", "<i>b</i>*", "<i>x</i>", "<i>y</i>", tau,
+                "Δ<i>E</i><sub>00</sub>"]
+    rows = []
+    for _, r in results.iterrows():
+        row = [_g(r["sequence"]), _e(r["state_id"])]
+        if axis:
+            row.append(_g(r[axis]))
+        if has_branch:
+            row.append("" if r["branch"] == UNREPORTED else _e(r["branch"]))
+        if r["status"] == "ok":
+            gamut = " title=\"outside sRGB; swatch clipped\"" if r["out_of_srgb_gamut"] else ""
+            swatch = (f'<span class="swatch" style="background:{_e(r["srgb_hex"])}"{gamut}>'
+                      "</span>" + ("*" if r["out_of_srgb_gamut"] else ""))
+            row += [swatch, _num(r["L*"]), _minus(_num(r["a*"])), _minus(_num(r["b*"])),
+                    _num(r["x"], 4), _num(r["y"], 4), _num(100 * r["luminous_T"], 1),
+                    _num(r["dE00"])]
+        else:
+            row += ["", "not computed", "", "", "", "", "", ""]
+        rows.append(row)
+    text_cols = tuple(i for i, h in enumerate(headers) if h in ("State", "Branch"))
+    note =("Colour coordinates of all states in measurement order. Δ<i>E</i><sub>00</sub> is "
+            f"relative to the reference state {_e(results['reference_state'].iloc[0])}.")
+    if results["out_of_srgb_gamut"].any():
+        note += " *Swatch clipped to the sRGB gamut; the tabulated values are not affected."
+    return _table(headers, rows, f'<span class="label">Table {number}.</span> {note}',
+                  text_columns=(1, *text_cols))
+
+
+def _hysteresis_part(pairs: pd.DataFrame, settings: Settings, counter: _Counter,
+                     figure_uri: str | None, tolerance_V: float) -> str:
+    valid = pairs.dropna(subset=["dE00"])
+    summary = hysteresis_summary(pairs)
+    tau = "<i>τ</i><sub>v</sub>" if settings.is_tau_v else "<i>Y</i>"
+    text = ("<p>Forward and reverse states were paired when they were measured at the same "
+            f"potential, within {1000 * tolerance_V:g} mV, in the same cycle; no values were "
+            "interpolated between "
+            "potentials, so a turning point measured on one branch only has no partner. "
+            "Differences are reverse minus forward. ")
+    if summary:
+        text += (f"Over {summary['pairs']} matched potentials the mean difference was "
+                 f"Δ<i>E</i><sub>00</sub> = {_num(summary['mean_dE00'])}, and the largest, "
+                 f"{_num(summary['max_dE00'])}, occurred at {_g(summary['at_potential_V'])} V "
+                 f"(cycle {_e(summary['cycle'])}). Whether such differences exceed the "
+                 "repeatability of the measurement cannot be judged from a single series; "
+                 "repeated scans of the same film are required for that comparison.")
+    text += "</p>"
+    rows = [[_e(r["cycle"]), _g(r["potential_V"]), _e(r["forward_state"]), _e(r["reverse_state"]),
+             _num(r["dE00"]), _num(r["dEab"]), _signed(r["dL*"]), _signed(r["da*"]),
+             _signed(r["db*"]), _signed(100 * r["d_luminous_T"], 1)]
+            for _, r in pairs.iterrows()]
+    number = counter.next_table()
+    table = _table(["Cycle", "<i>E</i> (V)", "Forward", "Reverse", "Δ<i>E</i><sub>00</sub>",
+                    "Δ<i>E</i>*<sub>ab</sub>", "Δ<i>L</i>*", "Δ<i>a</i>*", "Δ<i>b</i>*",
+                    f"Δ{tau} (%)"], rows,
+                   f'<span class="label">Table {number}.</span> Forward and reverse states at '
+                   "equal potential (reverse minus forward).", text_columns=(0, 2, 3))
+    notes = [r["note"] for _, r in pairs.iterrows() if r["note"]]
+    if notes:
+        table += "".join(f'<p class="note">Note: {_e(n)}</p>' for n in dict.fromkeys(notes))
+    figure = ""
+    if figure_uri and len(valid):
+        figure = _figure(figure_uri, counter.next_figure(),
+                         "Δ<i>E</i><sub>00</sub> between reverse and forward states measured at "
+                         "the same potential, one line per cycle.",
+                         "Forward versus reverse colour difference against potential")
+    return text + table + figure
+
+
+def _profile_part(check: pd.DataFrame, settings: Settings, counter: _Counter) -> str:
+    compared = check.dropna(subset=["dE00_full_vs_visible"])
+    if compared.empty:
+        return ("<p>No state was measured over 360–830 nm at 1 nm or finer, so the influence "
+                "of the wavelength range could not be assessed.</p>")
+    worst = compared.loc[compared["dE00_full_vs_visible"].idxmax()]
+    text = (f"<p>For the {len(compared)} states measured over 360–830 nm at 1 nm or finer, "
+            "colour was also computed on the full profile (360–830 nm, 1 nm) and on the "
+            f"visible profile (380–780 nm, 5 nm) with illuminant {_e(settings.illuminant)} and "
+            f"the {_e(settings.observer_label)} observer. The largest difference between the two "
+            f"was Δ<i>E</i><sub>00</sub> = {_num(worst['dE00_full_vs_visible'], 4)} (state "
+            f"{_e(worst['state_id'])}); the mean was "
+            f"{_num(compared['dE00_full_vs_visible'].mean(), 4)}.</p>")
+    if len(compared) > 12:
+        return text
+    rows = [[_e(r["state_id"]), _num(r["L*_full"], 3), _num(r["L*_visible"], 3),
+             _num(r["dE00_full_vs_visible"], 4)] for _, r in compared.iterrows()]
+    number = counter.next_table()
+    return text + _table(["State", "<i>L</i>* (full)", "<i>L</i>* (visible)",
+                          "Δ<i>E</i><sub>00</sub>"], rows,
+                         f'<span class="label">Table {number}.</span> Colour on the full and '
+                         "the visible profile.")
+
+
+def _issues_section(series: Series, counter: _Counter) -> str:
+    if not series.issues:
+        return ("<p>The importer raised no data-quality issues: every state covered the "
+                "computation grid, no duplicates or unit inconsistencies were found, and no row "
+                "was discarded.</p>")
+    errors = [i for i in series.issues if i.level == "error"]
+    text = ("<p>The importer applies fixed rules to every file (coverage of the grid, gaps, "
+            "units, duplicate wavelengths and states, measurement order). Errors exclude a state "
+            "from colour computation; warnings leave it in but qualify its result. Line numbers "
+            "refer to the input file, with the header as line 1. "
+            f"{len(errors)} error{'s' if len(errors) != 1 else ''} and "
+            f"{len(series.issues) - len(errors)} warning"
+            f"{'s' if len(series.issues) - len(errors) != 1 else ''} were raised.</p>")
+
+    def lines(rows: tuple[int, ...]) -> str:
+        if not rows:
+            return ""
+        shown = ", ".join(str(r) for r in rows[:6])
+        return shown + (f" … (+{len(rows) - 6})" if len(rows) > 6 else "")
+
+    with_lines = any(i.rows for i in series.issues)
+    rows = [[_e(i.level), _e(i.state_id or "–"), _e(i.code)]
+            + ([lines(i.rows)] if with_lines else []) + [_e(i.message)] for i in series.issues]
+    headers = ["Level", "State", "Rule"] + (["Lines"] if with_lines else []) + ["Description"]
+    number = counter.next_table()
+    return text + _table(headers, rows,
+                         f'<span class="label">Table {number}.</span> Data-quality decisions.',
+                         text_columns=(0, 1, 2, len(headers) - 1))
+
+
+def _reproducibility_section(record: dict, settings: Settings) -> str:
+    s = record["settings"]
+    items = [
+        ("Input file", f"<code>{_e(record['input'].get('file') or '–')}</code>"),
+        ("SHA-256", f"<code>{_e(record['input'].get('sha256') or '–')}</code>"),
+        ("Quantity", _e(record["input"].get("quantity"))),
+        ("Import options", f"<code>{_e(json.dumps(record['input'].get('import_options')))}</code>"),
+        ("Illuminant", _e(s["illuminant"])),
+        ("Observer", _e(s["observer"])),
+        ("Grid", f"{s['wavelength_start_nm']:g}–{s['wavelength_end_nm']:g} nm, "
+                 f"{s['wavelength_step_nm']:g} nm"),
+        ("Reference state", _e(record.get("reference_state"))),
+        ("CIEDE2000 k<sub>L</sub>, k<sub>C</sub>, k<sub>H</sub>",
+         _e(", ".join(str(k) for k in s["ciede2000_kL_kC_kH"]))),
+        ("Software", f"ColorLab {_e(record['colorlab_version'])}, colour-science "
+                     f"{_e(s['colour_science_version'])}, NumPy {_e(s['numpy_version'])}"),
+    ]
+    listing = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in items)
+    return (
+        "<p>The calculation is fully determined by the input file and the settings below. The "
+        "SHA-256 checksum identifies the exact file that was read; the input was not modified. "
+        "The same information is stored in <code>settings.json</code>, and all tabulated values "
+        "are exported with six decimals in <code>coordinates.csv</code>.</p>"
+        f'<dl class="settings">{listing}</dl>'
+        "<details><summary>settings.json</summary><pre>"
+        f"{_e(json.dumps(record, indent=2, default=str))}</pre></details>"
+    )
+
+
+def _limitations() -> str:
+    return (
+        "<p>ColorLab is numerically verified: its CIEDE2000 implementation reproduces the 34 "
+        "published test pairs of Sharma et al. [4], and its tristimulus values agree with an "
+        "independent summation of the tabulated CIE data and with the official CIE 1 nm D65 "
+        "table. It has not yet been compared with an independent transmission colorimeter on "
+        "a real film, so the results above are computational and not experimentally validated. "
+        "Colour differences describe differences between computed colours; they do not "
+        "include the uncertainty of the spectral measurement, which was not assessed here. "
+        "The sRGB swatches are display aids and are not colour measurements.</p>")
+
+
+def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
+                 record: dict, pairs: pd.DataFrame | None = None,
+                 check: pd.DataFrame | None = None, title: str | None = None,
+                 figures: bool = True, generated: datetime | None = None,
+                 tolerance_V: float = 1e-3) -> str:
+    """The report as an HTML string.
+
+    ``record`` is :func:`colorlab.export.settings_record` for the same run; ``pairs`` and
+    ``check`` are the forward/reverse and profile tables when they were computed, and
+    ``tolerance_V`` the potential tolerance that ``pairs`` was built with. With
+    ``figures=False`` (or without matplotlib) the figures are left out. ``generated`` fixes
+    the time stamp, e.g. for reproducible output in tests.
+    """
+    generated = generated or datetime.now(timezone.utc)
+    name = record["input"].get("file") or "spectral series"
+    title = title or f"Colorimetric analysis of {name}"
+    counter = _Counter()
+    any_colour = bool((results["status"] == "ok").any())
+    uris = _figures(series, results, settings, pairs) if figures and any_colour else None
+    has_pairs = pairs is not None and not pairs.empty
+
+    results_html = ["<h3>3.1 Colour coordinates</h3>",
+                    _coordinates_table(results, settings, counter.next_table())]
+    axis = _axis(results)
+    axis_word = {"potential_V": "potential", "time_s": "time"}.get(axis, "measurement order")
+    if uris:
+        results_html.append(_figure(
+            uris["spectra"], counter.next_figure(),
+            f"Measured transmittance spectra coloured by {axis_word}; reverse-scan spectra are "
+            "dashed and states without a computed colour are faded.",
+            "Transmittance spectra of all states"))
+        results_html.append(_figure(
+            uris["ab_path"], counter.next_figure(),
+            "Trajectory of the states in the <i>a</i>*–<i>b</i>* plane in measurement order. "
+            "Markers are filled with the approximate sRGB colour of each state, the open circle "
+            "marks the reference state, and reverse-scan segments are dashed.",
+            "Colour trajectory in the a*-b* plane"))
+        results_html.append(_figure(
+            uris["xy_path"], counter.next_figure(),
+            f"The same trajectory in the CIE <i>x</i>, <i>y</i> chromaticity diagram; + marks "
+            f"the white point of illuminant {_e(settings.illuminant)}.",
+            "Colour trajectory in the CIE xy chromaticity diagram"))
+        lum = "<i>τ</i><sub>v</sub>" if settings.is_tau_v else "luminous transmittance <i>Y</i>/100"
+        results_html.append(_figure(
+            uris["lightness"], counter.next_figure(),
+            f"Lightness <i>L</i>* (top) and {lum} (bottom) against {axis_word}.",
+            "Lightness and luminous transmittance"))
+    elif figures and any_colour:
+        results_html.append('<p class="note">Figures were not included because matplotlib is not '
+                            'installed (<code>py -m pip install "colorlab[figures]"</code>).</p>')
+    if has_pairs:
+        results_html.append("<h3>3.2 Forward and reverse scans</h3>")
+        results_html.append(_hysteresis_part(pairs, settings, counter,
+                                             uris.get("hysteresis") if uris else None,
+                                             tolerance_V))
+    if check is not None:
+        results_html.append(f"<h3>3.{3 if has_pairs else 2} Influence of the wavelength range</h3>")
+        results_html.append(_profile_part(check, settings, counter))
+
+    references = "".join(f"<li>{REFERENCES[k].format(version=_e(record['settings']['colour_science_version']))}</li>"
+                         for k in ("cie15", "iso11664-3", "luo2001", "sharma2005", "iso9050", "colour"))
+    stamp = generated.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")  # locale-free
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="ColorLab {_e(__version__)}">
+<title>{_e(title)}</title>
+<style>{CSS}</style>
+</head>
+<body>
+<main>
+<h1>{_e(title)}</h1>
+<div class="meta">Report generated by ColorLab {_e(__version__)} on {stamp}.<br>
+{_e(settings.label().replace("-", "–"))}; reference state {_e(record.get('reference_state') or '–')}.</div>
+<div class="abstract">{_summary(results, settings, pairs, series)}</div>
+<h2>1. Data</h2>
+{_data_section(series, results, record)}
+<h2>2. Colorimetric method</h2>
+{_method_section(settings)}
+<h2>3. Results</h2>
+{''.join(results_html)}
+<h2>4. Data quality</h2>
+{_issues_section(series, counter)}
+<h2>5. Reproducibility</h2>
+{_reproducibility_section(record, settings)}
+<h2>6. Limitations</h2>
+{_limitations()}
+<h2>References</h2>
+<ol class="refs">{references}</ol>
+</main>
+</body>
+</html>
+"""
+
+
+def write_report(path: str | Path, series: Series, settings: Settings, results: pd.DataFrame,
+                 **kwargs) -> Path:
+    """Write :func:`build_report` to ``path`` (UTF-8) and return the path."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(build_report(series, settings, results, **kwargs), encoding="utf-8")
+    return path

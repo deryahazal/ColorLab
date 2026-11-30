@@ -20,12 +20,12 @@ py -m streamlit run app/streamlit_app.py
 
 Runs on `localhost` only. Load a file or an example, choose illuminant, observer and
 profile, move through the measured states, compare two states, and download
-`coordinates.csv`, `settings.json` and publication figures.
+`coordinates.csv`, `settings.json`, the HTML report and publication figures.
 
 ## Command line
 
 ```
-py -m colorlab analyze examples/hysteresis_scan.csv --compare c1_f03 c1_r07 --out results --figures svg,png
+py -m colorlab analyze examples/hysteresis_scan.csv --compare c1_f03 c1_r07 --out results --figures svg,png --report
 py -m colorlab analyze examples/hysteresis_scan_360-830nm_1nm.csv --profile full --observer 10 --profile-check
 ```
 
@@ -40,6 +40,7 @@ py -m colorlab analyze examples/hysteresis_scan_360-830nm_1nm.csv --profile full
 | `--tolerance-V` | potential tolerance for forward/reverse pairing (default 0.001) |
 | `--out DIR` | write the result files below |
 | `--figures svg,pdf,png` | also write figures to `DIR/figures` |
+| `--report` | also write `DIR/report.html`, a single-file report (see below) |
 
 Files written with `--out`:
 
@@ -50,8 +51,29 @@ Files written with `--out`:
 - `issues.csv`: every data-quality decision, with the line in the input file
 - `settings.json`: illuminant, observer, grid, data sources, library versions and the
   SHA-256 of the input file
+- `report.html`: with `--report`
 
 The input file is never modified.
+
+## HTML report
+
+`--report` (or *Prepare report* in the app) writes one self-contained HTML file that is
+written like the methods and results sections of a paper:
+
+1. **Data**: file, checksum, number of states, potential or time range, scan direction,
+   optical reference and geometry.
+2. **Colorimetric method**: the summation, illuminant and observer, white, CIELAB,
+   CIEDE2000, chromaticity, dominant wavelength and luminous transmittance, with the
+   standards they follow.
+3. **Results**: the coordinates of every state (Table 1), the figures, forward vs reverse
+   at equal potential and, with `--profile-check`, the influence of the wavelength range.
+4. **Data quality**: every importer decision, with the line in the input file.
+5. **Reproducibility**: settings, software versions and the full `settings.json`.
+6. **Limitations** and **References**.
+
+Every number in the report comes from the same tables as the CSV files. Figures are
+embedded as SVG, so the file opens offline and prints on A4; without matplotlib the
+report is written without figures. Text taken from the input file is escaped.
 
 ## Instrument exports (wide tables)
 

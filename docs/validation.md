@@ -22,6 +22,7 @@ They are not measurement uncertainties. All checks run with `py -m pytest`.
 | Coverage and corrupted data | truncated range, interior gap, wrong unit, duplicates, shared sequence | `test_importer.py` |
 | Forward/reverse at the same potential | separate states, different colour | `test_forward_and_reverse_at_same_potential_stay_separate` |
 | Reproducibility | identical outputs on re-run; input hash and results change when one value changes; input untouched | `test_export_and_app.py` |
+| HTML report | same input gives the same report; every state and the quoted ΔE00 values match the tables; τv named only for D65 + 2°; no external resources; text from the file escaped | `test_report.py` |
 
 ## D65 against the official CIE dataset
 

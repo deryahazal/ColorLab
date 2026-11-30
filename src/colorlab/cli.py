@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .analysis import compare, compute, hysteresis_pairs, hysteresis_summary, profile_check
 from .core import ILLUMINANTS, OBSERVERS, PROFILES, Settings
-from .export import write_outputs
+from .export import settings_record, write_outputs
 from .importer import AXIS_COLUMNS, VALUE_COLUMNS, DataContractError
 from .layouts import LAYOUTS, WideOptions, load_series, read_table, wide_to_long
 from .synthetic import write_examples
@@ -69,6 +69,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--figures", metavar="FORMATS",
                    help="also write publication figures to OUT/figures, e.g. svg,png or pdf "
                         "(needs matplotlib)")
+    a.add_argument("--report", action="store_true",
+                   help="also write OUT/report.html, a single-file report with methods, results, "
+                        "data-quality notes and figures (figures need matplotlib)")
     a.add_argument("--tolerance-V", type=float, default=1e-3,
                    help="potential tolerance for pairing forward and reverse states")
 
@@ -130,9 +133,10 @@ def main(argv: list[str] | None = None) -> int:
             print("no state was measured over 360-830 nm at 1 nm or finer")
     if args.compare:
         print(compare(results, *args.compare))
-    if args.figures and not args.out:
-        print("error: --figures needs --out", file=sys.stderr)
-        return 2
+    for flag, given in (("--figures", args.figures), ("--report", args.report)):
+        if given and not args.out:
+            print(f"error: {flag} needs --out", file=sys.stderr)
+            return 2
     if args.out:
         options = _wide_options(args)
         for path in write_outputs(args.out, series, settings, results, input_path=args.file,
@@ -152,6 +156,14 @@ def main(argv: list[str] | None = None) -> int:
             for path in write_all(Path(args.out) / "figures", series, results, settings, pairs,
                                   formats):
                 print(f"wrote {path}")
+        if args.report:
+            from .report import write_report
+            record = settings_record(series, settings, results, input_path=args.file,
+                                     import_options=asdict(options) if options else None)
+            path = write_report(Path(args.out) / "report.html", series, settings, results,
+                                record=record, pairs=pairs, check=check,
+                                tolerance_V=args.tolerance_V)
+            print(f"wrote {path}")
     return 0
 
 

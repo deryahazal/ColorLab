@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.0.dev0)
 
+- Single-file HTML report (`--report`, *Prepare report* in the app): data, colorimetric
+  method with references, colour coordinates, figures, forward/reverse comparison,
+  profile check, data-quality decisions, settings and limitations, written in the style
+  of a methods and results section. Self-contained (inline SVG figures), prints on A4.
+
 - Shorter README with two example figures; options, outputs and instrument formats moved
   to `docs/usage.md`.
 
