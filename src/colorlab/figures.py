@@ -81,7 +81,7 @@ def _path(ax, results: pd.DataFrame, x: str, y: str, label_axis: bool) -> None:
         for _, r in ok.iterrows():
             if r["branch"] != "reverse":
                 ax.annotate(f"{r['potential_V']:g}", (r[x], r[y]), xytext=(3, 3),
-                            textcoords="offset points", fontsize=6, color="0.3")
+                            textcoords="offset points", fontsize=6, color="black")
 
 
 def ab_path(results: pd.DataFrame, settings: Settings, label_potentials: bool = True):
@@ -94,7 +94,6 @@ def ab_path(results: pd.DataFrame, settings: Settings, label_potentials: bool = 
         ax.set_aspect("equal", adjustable="datalim")
         ax.set_xlabel("a*")
         ax.set_ylabel("b*")
-        ax.set_title(_caption(settings), loc="left", color="0.35")
     return fig
 
 
@@ -129,7 +128,6 @@ def xy_path(results: pd.DataFrame, settings: Settings, zoom: bool = True,
         ax.set_xlabel("x")
         ax.set_ylabel("y")
         ax.legend(frameon=False, loc="best")
-        ax.set_title(_caption(settings), loc="left", color="0.35")
     return fig
 
 
@@ -210,10 +208,6 @@ def hysteresis(pairs: pd.DataFrame):
         if pairs["cycle"].nunique() > 1:
             ax.legend(frameon=False)
     return fig
-
-
-def _caption(settings: Settings) -> str:
-    return settings.label()
 
 
 def _save(fig, fmt: str) -> bytes:

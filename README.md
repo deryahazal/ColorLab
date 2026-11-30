@@ -8,8 +8,8 @@ into CIELAB colour paths: in measurement order, with forward and reverse scans k
 and every assumption written down.
 
 <p align="center"><img src="docs/images/hysteresis_scan.gif" width="880" alt="Animation of a cyclic potential scan, state by state: the transmission spectrum, the a*-b* colour path that the forward and reverse scans trace, and the colour with its L*a*b* values"></p>
-<p align="center"><sub>A synthetic cyclic scan, 0 → +0.8 V → 0 V in 0.05 V steps. Every frame is one
-measured state; nothing is interpolated. Made with <code>py docs/make_animation.py</code>.</sub></p>
+A synthetic cyclic scan from 0 V to +0.8 V and back to 0 V in 0.05 V steps. Every frame is
+one measured state; nothing is interpolated. Made with `py docs/make_animation.py`.
 
 <table>
 <tr>
@@ -31,7 +31,7 @@ measured state; nothing is interpolated. Made with <code>py docs/make_animation.
   and a single-file HTML report with methods, results and references
 - **Your files as they are**: long CSV or instrument exports (CSV/Excel, one column per potential)
 
-D65 or A · 2° or 10° observer · 380–780 nm / 5 nm or 360–830 nm / 1 nm
+Illuminant D65 or A, 2° or 10° observer, 380-780 nm at 5 nm or 360-830 nm at 1 nm.
 
 ## Quick start
 
@@ -50,7 +50,7 @@ Options, outputs and instrument formats: [docs/usage.md](docs/usage.md).
 - colour-science reference calculations: within 1e-6
 
 ColorLab is numerically verified; a comparison with a colorimeter on a real film is still
-to come. Details: [docs/validation.md](docs/validation.md) ·
+to come. Details: [docs/validation.md](docs/validation.md) and
 [docs/data_contract.md](docs/data_contract.md).
 
 ## License

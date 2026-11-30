@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Figures and the README animation have no grey title text; potential labels are black.
+- README in plain text throughout: no small print, hyphens instead of en dashes.
+
 ## 0.1.0 (2026-11-30)
 
 First release.

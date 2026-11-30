@@ -89,8 +89,6 @@ def main(out: Path = OUT) -> Path:
                             fontsize=9, family="DejaVu Sans Mono", linespacing=1.45)
 
         title = fig.text(0.07, 0.94, "", fontsize=11, fontweight="bold", va="center")
-        fig.text(0.98, 0.94, "ColorLab · D65, 2°, 380–780 nm / 5 nm", fontsize=8,
-                 color="0.4", ha="right", va="center")
 
         def draw(i: int):
             row = results.iloc[i]
@@ -108,7 +106,7 @@ def main(out: Path = OUT) -> Path:
             head.set_facecolors([row["srgb_hex"]])
             swatch.set_facecolor(row["srgb_hex"])
             direction = "reverse" if reverse[i] else "forward"
-            title.set_text(f"E = {row['potential_V']:+.2f} V  ·  {direction} scan".replace("-", "−"))
+            title.set_text(f"E = {row['potential_V']:+.2f} V, {direction} scan".replace("-", "−"))
             numbers.set_text(
                 f"L*   {row['L*']:6.2f}\n"
                 f"a*   {row['a*']:6.2f}\n"
