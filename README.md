@@ -7,6 +7,10 @@ visible spectrum of every measured state and turns a potential- or time-resolved
 into CIELAB colour paths: in measurement order, with forward and reverse scans kept apart
 and every assumption written down.
 
+<p align="center"><img src="docs/images/hysteresis_scan.gif" width="880" alt="Animation of a cyclic potential scan, state by state: the transmission spectrum, the a*-b* colour path that the forward and reverse scans trace, and the colour with its L*a*b* values"></p>
+<p align="center"><sub>A synthetic cyclic scan, 0 → +0.8 V → 0 V in 0.05 V steps. Every frame is one
+measured state; nothing is interpolated. Made with <code>py docs/make_animation.py</code>.</sub></p>
+
 <table>
 <tr>
 <td width="50%"><img src="docs/images/same_at_550nm.png" alt="Nine transmission spectra that all cross 50 % at 550 nm"></td>

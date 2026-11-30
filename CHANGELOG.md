@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased (0.1.0.dev0)
+## 0.1.0 (2026-11-30)
 
+First release.
+
+- README animation of a cyclic scan (`docs/make_animation.py`, `docs/images/hysteresis_scan.gif`).
 - Single-file HTML report (`--report`, *Prepare report* in the app): data, colorimetric
   method with references, colour coordinates, figures, forward/reverse comparison,
   profile check, data-quality decisions, settings and limitations, written in the style

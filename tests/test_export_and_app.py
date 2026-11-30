@@ -64,3 +64,16 @@ def test_streamlit_app_runs():
     app.run()
     assert not app.exception
     assert app.title[0].value == "ColorLab"
+
+
+def test_readme_animation_script_runs(tmp_path):
+    pytest.importorskip("matplotlib")
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("make_animation", ROOT / "docs" / "make_animation.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    from PIL import Image
+
+    with Image.open(module.main(tmp_path / "scan.gif")) as gif:
+        assert gif.n_frames == 33 and gif.info["loop"] == 0
