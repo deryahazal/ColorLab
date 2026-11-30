@@ -13,340 +13,315 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from colorlab import __version__
 from colorlab.analysis import (compare, compute, hysteresis_pairs, hysteresis_summary,
                                profile_check)
-from colorlab.figures import FORMATS, build_all, render
 from colorlab.core import ILLUMINANTS, OBSERVERS, PROFILES, Settings, spectral_locus, white_xy
 from colorlab.export import settings_record
+from colorlab.figures import FORMATS, build_all, render
 from colorlab.importer import AXIS_COLUMNS, VALUE_COLUMNS, DataContractError, spectra_on
-from colorlab.layouts import (EXCEL_SUFFIXES, LAYOUTS, WideOptions, load_series, read_table,
-                              wide_to_long)
+from colorlab.layouts import LAYOUTS, WideOptions, load_series, read_table, wide_to_long
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
-LAYOUT_HELP = {"long": "long (one row per state and wavelength)",
-               "shared": "wide: one wavelength column",
-               "pairs": "wide: wavelength/value column pairs"}
+LAYOUT_NAMES = {"long": "Long table", "shared": "Wide table, one wavelength column",
+                "pairs": "Wide table, column pairs"}
+PROFILE_NAMES = {"visible": "380-780 nm, 5 nm", "full": "360-830 nm, 1 nm"}
+FONT = dict(family="Georgia, 'Times New Roman', serif", size=14, color="black")
 
-st.set_page_config(page_title="ColorLab", layout="wide")
+
+def plain_table(frame: pd.DataFrame) -> None:
+    """A table in plain black text (Markdown), for short tables."""
+    def cell(value) -> str:
+        if value is None or (isinstance(value, float) and np.isnan(value)):
+            return ""
+        return str(value).replace("*", r"\*").replace("|", "/")
+
+    lines = ["| " + " | ".join(cell(c) for c in frame.columns) + " |",
+             "|" + "|".join("---" for _ in frame.columns) + "|"]
+    lines += ["| " + " | ".join(cell(v) for v in row) + " |" for row in frame.itertuples(index=False)]
+    st.markdown("\n".join(lines))
+
+
+def plot_style(fig: go.Figure, x_title: str, y_title: str, square: bool = False) -> go.Figure:
+    fig.update_layout(template="simple_white", font=FONT, height=420, showlegend=False,
+                      margin=dict(l=60, r=20, t=20, b=50), xaxis_title=x_title,
+                      yaxis_title=y_title)
+    if square:
+        fig.update_yaxes(scaleanchor="x", scaleratio=1)
+    return fig
+
+
+st.set_page_config(page_title="ColorLab", layout="centered")
+# hide the uploader's size hint, the only remaining small grey text
+st.markdown("<style>[data-testid='stFileUploaderDropzoneInstructions']{display:none}</style>",
+            unsafe_allow_html=True)
 st.title("ColorLab")
-st.caption(f"Colour trajectories from transmission spectra · v{__version__}")
+st.markdown("Colour coordinates of electrochromic films from transmission spectra.")
 
+# Data and settings
 with st.sidebar:
     st.header("Data")
-    upload = st.file_uploader("CSV or Excel file", type=["csv", "txt", "tsv", "xlsx", "xls"])
-    example_files = sorted(str(p.relative_to(EXAMPLES).as_posix()) for p in EXAMPLES.rglob("*.csv"))
-    example = st.selectbox("…or an example", example_files, disabled=upload is not None)
+    upload = st.file_uploader("Data file (CSV or Excel)", type=["csv", "txt", "tsv", "xlsx", "xls"])
+    examples = sorted(p.relative_to(EXAMPLES).as_posix() for p in EXAMPLES.rglob("*.csv"))
+    example = st.selectbox("Example data", examples, disabled=upload is not None)
     name = upload.name if upload is not None else example
     raw = upload.getvalue() if upload is not None else (EXAMPLES / example).read_bytes()
-
-    # Examples come with the right import settings; uploads start from "long".
-    preset = ("pairs" if "pairs" in name else "shared") if name.startswith("wide/") else "long"
     is_example = upload is None
-    layout = st.radio("File layout", LAYOUTS, index=LAYOUTS.index(preset), key=f"layout:{name}",
-                      format_func=LAYOUT_HELP.get)
+    preset = ("pairs" if "pairs" in name else "shared") if name.startswith("wide/") else "long"
+    layout = st.radio("Layout", LAYOUTS, index=LAYOUTS.index(preset), key=f"layout:{name}",
+                      format_func=LAYOUT_NAMES.get)
     options = None
     if layout != "long":
-        quantity = st.radio("Values are", tuple(VALUE_COLUMNS), horizontal=True, key=f"q:{name}")
-        units = VALUE_COLUMNS[quantity]
-        unit = st.selectbox("Unit (never guessed)", ("— choose —", *units),
+        quantity = st.radio("Values", tuple(VALUE_COLUMNS), horizontal=True, key=f"q:{name}")
+        unit = st.selectbox("Unit", ("Select", *VALUE_COLUMNS[quantity]),
                             index=1 if is_example else 0, key=f"u:{name}")
-        axis = st.radio("Column headers hold", AXIS_COLUMNS, horizontal=True, key=f"ax:{name}",
-                        format_func={"potential_V": "potential", "time_s": "time"}.get)
-        infer = st.checkbox("Derive forward/reverse branches from the potential order",
-                            value=is_example, key=f"br:{name}", disabled=axis != "potential_V")
+        axis = st.radio("Column headers", AXIS_COLUMNS, horizontal=True, key=f"ax:{name}",
+                        format_func={"potential_V": "Potential", "time_s": "Time"}.get)
+        infer = st.checkbox("Infer scan direction from potential order", value=is_example,
+                            key=f"br:{name}", disabled=axis != "potential_V")
         optical_reference = st.text_input("Optical reference", "air" if is_example else "",
-                                          key=f"or:{name}", help="air = absolute transmittance")
+                                          key=f"or:{name}")
         geometry = st.text_input("Geometry", "direct" if is_example else "", key=f"g:{name}")
-        if unit.startswith("—"):
-            st.info("Choose the unit of the values to continue.")
+        if unit == "Select":
+            st.markdown("Select the unit of the values.")
             st.stop()
         options = WideOptions(layout=layout, unit=unit, quantity=quantity, axis=axis,
                               infer_branches=infer and axis == "potential_V",
                               metadata={"optical_reference": optical_reference,
                                         "geometry": geometry})
+
+    st.header("Settings")
     illuminant = st.radio("Illuminant", ILLUMINANTS, horizontal=True)
-    observer = st.radio("Observer", tuple(OBSERVERS), horizontal=True,
-                        format_func=lambda k: f"{k}° (CIE {'1931' if k == '2' else '1964'})")
-    profile_key = st.radio("Profile", tuple(PROFILES), horizontal=True,
-                           format_func={"visible": "380–780 nm, 5 nm",
-                                        "full": "360–830 nm, 1 nm"}.get,
-                           help="The full profile needs spectra measured over 360–830 nm at "
-                                "1 nm or finer.")
+    observer = st.radio("Observer", tuple(OBSERVERS), horizontal=True, format_func=lambda k: f"{k}°")
+    profile_key = st.radio("Wavelength range", tuple(PROFILES), format_func=PROFILE_NAMES.get)
     settings = Settings(illuminant, OBSERVERS[observer], PROFILES[profile_key])
-    st.caption(settings.label())
 
 
 @st.cache_data
 def load(data: bytes, file_name: str, options_json: str | None, profile: str):
-    opts = None
-    if options_json:
-        opts = WideOptions(**json.loads(options_json))
+    opts = WideOptions(**json.loads(options_json)) if options_json else None
     return load_series(data, name=file_name, options=opts, profile=PROFILES[profile])
 
 
-options_json = json.dumps(asdict(options)) if options else None
 try:
-    series = load(raw, name, options_json, profile_key)
+    series = load(raw, name, json.dumps(asdict(options)) if options else None, profile_key)
 except DataContractError as error:
-    st.error(f"This file could not be read with the chosen layout: {error}")
-    if layout == "long" and not name.lower().endswith(EXCEL_SUFFIXES + (".csv",)):
-        st.caption("Tip: instrument exports are usually a wide layout.")
+    st.error(f"The file could not be read: {error}")
     st.stop()
 
 computable = series.computable
 if not computable:
-    st.error("No state has a computable colour. The measured spectra and the reasons are shown "
-             "below; missing spectral regions are shaded, never extrapolated.")
+    st.error("No state has a computable colour.")
     if profile_key == "full":
-        st.info("The full profile needs 360–830 nm measured at 1 nm or finer. For coarser or "
-                "shorter spectra choose the 380–780 nm, 5 nm profile.")
-    raw_fig = go.Figure()
-    for sid, m in series.measured.items():
-        raw_fig.add_scatter(x=m["wavelength_nm"], y=m["T"] * 100, name=sid, mode="lines")
-    profile = series.profile
-    lows = [m["wavelength_nm"].min() for m in series.measured.values()]
-    highs = [m["wavelength_nm"].max() for m in series.measured.values()]
-    if lows and max(lows) > profile.start:
-        raw_fig.add_vrect(x0=profile.start, x1=max(lows), fillcolor="#c0392b", opacity=0.15,
-                          line_width=0, annotation_text="not measured")
-    if highs and min(highs) < profile.end:
-        raw_fig.add_vrect(x0=min(highs), x1=profile.end, fillcolor="#c0392b", opacity=0.15,
-                          line_width=0, annotation_text="not measured")
-    raw_fig.update_layout(xaxis_title="Wavelength (nm)", yaxis_title="Transmittance (%)",
-                          xaxis_range=[profile.start - 10, profile.end + 10], height=380)
-    st.plotly_chart(raw_fig, width="stretch")
-    st.dataframe(pd.DataFrame([i.__dict__ for i in series.issues]), width="stretch",
-                 hide_index=True)
+        st.markdown("The range 360-830 nm needs spectra measured over that range at 1 nm or "
+                    "finer. Choose 380-780 nm for shorter or coarser spectra.")
+    st.dataframe(pd.DataFrame([i.__dict__ for i in series.issues]), hide_index=True)
     st.stop()
 
 
 def label(row) -> str:
-    parts = [f"#{row['sequence']:g}", str(row["state_id"])]
+    parts = [str(row["state_id"])]
     if pd.notna(row["potential_V"]):
-        parts.append(f"{row['potential_V']:+.3g} V")
+        parts.append(f"{row['potential_V']:g} V")
     if pd.notna(row["time_s"]):
         parts.append(f"{row['time_s']:g} s")
     if row["branch"] != "unreported":
         parts.append(row["branch"])
-    return " · ".join(parts)
-
-
-def wavelength_text(value: float) -> str:
-    if pd.isna(value):
-        return "— (neutral)"
-    return f"{abs(value):.1f} nm" + (" (complementary, purple)" if value < 0 else "")
+    return f"{row['sequence']:g}: " + ", ".join(parts)
 
 
 labels = {row["state_id"]: label(row) for _, row in series.states.iterrows()}
 reference = st.sidebar.selectbox("Reference state", computable, format_func=labels.get)
 results = compute(series, settings, reference=reference)
+tau_name = "τv (%)" if settings.is_tau_v else "Y (%)"
 
-selected = st.select_slider("Measured state (in measurement order)", options=computable,
-                            format_func=labels.get)
+
+def number(value, digits: int = 2) -> str:
+    return "n/a" if pd.isna(value) else f"{value:.{digits}f}"
+
+
+# Selected state
+st.header("Selected state")
+selected = st.select_slider("State", options=computable, format_func=labels.get)
 row = results.loc[results["state_id"] == selected].iloc[0]
 
-left, right = st.columns([1, 3])
-with left:
-    st.markdown(f"<div style='height:96px;border-radius:6px;border:1px solid #7a8a90;"
+swatch, values = st.columns([1, 3])
+swatch.markdown(f"<div style='height:120px;border:1px solid #000;"
                 f"background:{row['srgb_hex']}'></div>", unsafe_allow_html=True)
-    if row["out_of_srgb_gamut"]:
-        st.caption("Outside sRGB: the swatch is clipped, the numbers are not.")
-    else:
-        st.caption("Approximate sRGB swatch (screen only)")
-with right:
-    c1, c2, c3 = st.columns(3)
-    c4, c5, _ = st.columns(3)
-    c1.metric("L*", f"{row['L*']:.2f}")
-    c2.metric("a*", f"{row['a*']:+.2f}")
-    c3.metric("b*", f"{row['b*']:+.2f}")
-    tau_label = "τv" if settings.is_tau_v else f"Y ({illuminant}, {observer}°)"
-    c4.metric(tau_label, f"{100 * row['luminous_T']:.1f} %",
-              None if pd.isna(row["d_luminous_T"]) else f"{100 * row['d_luminous_T']:+.1f} pp",
-              delta_color="off")
-    c5.metric("ΔE00 vs reference", "—" if pd.isna(row["dE00"]) else f"{row['dE00']:.2f}")
-    st.caption(f"x = {row['x']:.4f}, y = {row['y']:.4f} · dominant wavelength "
-               f"{wavelength_text(row['dominant_wavelength_nm'])} · excitation purity "
-               f"{row['excitation_purity']:.3f}")
-    for issue in series.issues_for(selected):
-        st.warning(issue.message)
-    if row["note"]:
-        st.info(row["note"])
+wavelength = row["dominant_wavelength_nm"]
+dominant = "n/a" if pd.isna(wavelength) else (
+    f"{abs(wavelength):.1f} (complementary)" if wavelength < 0 else f"{wavelength:.1f}")
+with values:
+    plain_table(pd.DataFrame({
+        "Quantity": ["L*", "a*", "b*", "x", "y", tau_name, "Dominant wavelength (nm)",
+                     "Excitation purity", "ΔE00 to reference"],
+        "Value": [number(row["L*"]), number(row["a*"]), number(row["b*"]), number(row["x"], 4),
+                  number(row["y"], 4), number(100 * row["luminous_T"], 1), dominant,
+                  number(row["excitation_purity"], 3), number(row["dE00"])],
+    }))
+notes = [i.message for i in series.issues_for(selected)]
+if row["out_of_srgb_gamut"]:
+    notes.append("The colour lies outside sRGB; the swatch is clipped, the values are not.")
+for note in notes:
+    st.markdown(f"Note: {note}")
 
-text = [labels[s] for s in results["state_id"]]
-ok = results["status"] == "ok"
+# Plots
+ok = (results["status"] == "ok").to_numpy()
+order = [labels[s] for s in results["state_id"]]
 
 
-def path_points(col_x: str, col_y: str):
-    """None breaks the line at states without colour, so no line is drawn across them."""
-    return ([v if good else None for v, good in zip(results[col_x], ok)],
-            [v if good else None for v, good in zip(results[col_y], ok)])
+def path(fig: go.Figure, x: str, y: str) -> None:
+    """Measured states in order; a state without colour breaks the line."""
+    xs = [v if good else None for v, good in zip(results[x], ok)]
+    ys = [v if good else None for v, good in zip(results[y], ok)]
+    fig.add_scatter(x=xs, y=ys, mode="lines+markers", text=order, hoverinfo="text",
+                    line=dict(color="#555", width=1),
+                    marker=dict(size=9, color=list(results["srgb_hex"].replace("", "#ffffff")),
+                                line=dict(color="black", width=1)))
+    fig.add_scatter(x=[row[x]], y=[row[y]], mode="markers", hoverinfo="skip",
+                    marker=dict(size=16, color="rgba(0,0,0,0)", line=dict(color="black", width=2)))
 
 
-def trajectory(fig: go.Figure, col_x: str, col_y: str) -> None:
-    xs, ys = path_points(col_x, col_y)
-    fig.add_scatter(x=xs, y=ys, mode="lines+markers", text=text, hoverinfo="text",
-                    marker=dict(symbol="arrow", angleref="previous", size=11, color="#5d7f83"),
-                    line=dict(color="#9fb6b8"), name="path")
-    fig.add_scatter(x=[row[col_x]], y=[row[col_y]], mode="markers", name="selected",
-                    marker=dict(size=16, color=row["srgb_hex"], line=dict(width=2, color="#162f39")))
+st.header("Plots")
+tab_spectrum, tab_ab, tab_xy, tab_l = st.tabs(["Spectrum", "a* and b*", "CIE xy", "L* and τv"])
 
-
-wl = series.profile.wavelengths
 spectrum = go.Figure()
-spectrum.add_scatter(x=wl, y=series.spectra[reference] * 100, name="reference",
-                     line=dict(dash="dash", color="#7b8f95"))
+spectrum.add_scatter(x=series.profile.wavelengths, y=100 * series.spectra[reference],
+                     line=dict(color="#888", dash="dash", width=1.5), name="Reference")
 measured = series.measured[selected]
-spectrum.add_scatter(x=measured["wavelength_nm"], y=measured["T"] * 100, name="selected (measured)",
-                     line=dict(color="#086a6a", width=3))
-spectrum.update_layout(xaxis_title="Wavelength (nm)", yaxis_title="Transmittance (%)",
-                       height=380, margin=dict(t=30, b=10))
+spectrum.add_scatter(x=measured["wavelength_nm"], y=100 * measured["T"],
+                     line=dict(color="black", width=2), name="Selected")
+plot_style(spectrum, "Wavelength (nm)", "Transmittance (%)")
+spectrum.update_layout(showlegend=True, legend=dict(x=0.99, xanchor="right", y=0.99))
+tab_spectrum.plotly_chart(spectrum, width="stretch", theme=None)
 
-lab_fig = go.Figure()
-trajectory(lab_fig, "a*", "b*")
-lab_fig.update_layout(xaxis_title="a*", yaxis_title="b*", height=380, margin=dict(t=30, b=10))
-lab_fig.update_yaxes(scaleanchor="x", scaleratio=1)
+ab = go.Figure()
+path(ab, "a*", "b*")
+tab_ab.plotly_chart(plot_style(ab, "a*", "b*", square=True), width="stretch", theme=None)
 
-xy_fig = go.Figure()
+xy = go.Figure()
 locus_wl, locus = spectral_locus(settings.observer)
-visible = (locus_wl >= 380) & (locus_wl <= 700)
-xy_fig.add_scatter(x=np.r_[locus[visible, 0], locus[visible, 0][0]],
-                   y=np.r_[locus[visible, 1], locus[visible, 1][0]], mode="lines",
-                   line=dict(color="#8a9aa0", width=1), name="spectral locus", hoverinfo="skip")
-ticks = np.isin(locus_wl, [460, 480, 490, 500, 520, 540, 560, 580, 600, 620])
-xy_fig.add_scatter(x=locus[ticks, 0], y=locus[ticks, 1], mode="markers+text",
-                   text=[f"{w:g}" for w in locus_wl[ticks]], textposition="middle left",
-                   marker=dict(size=4, color="#8a9aa0"), showlegend=False, hoverinfo="skip")
-w = white_xy(settings)
-xy_fig.add_scatter(x=[w[0]], y=[w[1]], mode="markers", name=f"white ({illuminant})",
-                   marker=dict(symbol="x", size=10, color="#444"))
-trajectory(xy_fig, "x", "y")
-zoom = st.session_state.get("xy_zoom", True)
-if zoom:
-    pts = results.loc[ok, ["x", "y"]].to_numpy(float)
-    pts = np.vstack([pts, w])
-    centre = (pts.max(0) + pts.min(0)) / 2
-    half = max(float((pts.max(0) - pts.min(0)).max()) / 2 * 1.3, 0.01)
-    xy_fig.update_xaxes(range=[centre[0] - half, centre[0] + half])
-    xy_fig.update_yaxes(range=[centre[1] - half, centre[1] + half])
-else:
-    xy_fig.update_xaxes(range=[0, 0.8])
-    xy_fig.update_yaxes(range=[0, 0.9])
-xy_fig.update_yaxes(scaleanchor="x", scaleratio=1)
-xy_fig.update_layout(xaxis_title="x", yaxis_title="y", height=380, margin=dict(t=30, b=10))
+keep = (locus_wl >= 380) & (locus_wl <= 700)
+xy.add_scatter(x=np.r_[locus[keep, 0], locus[keep, 0][0]], y=np.r_[locus[keep, 1], locus[keep, 1][0]],
+               mode="lines", line=dict(color="#999", width=1), hoverinfo="skip")
+white = white_xy(settings)
+xy.add_scatter(x=[white[0]], y=[white[1]], mode="markers", hoverinfo="skip",
+               marker=dict(symbol="cross-thin", size=12, line=dict(color="black", width=1.5)))
+path(xy, "x", "y")
+points = np.vstack([results.loc[ok, ["x", "y"]].to_numpy(float), white])
+centre = (points.max(0) + points.min(0)) / 2
+half = max(float((points.max(0) - points.min(0)).max()) / 2 * 1.3, 0.01)
+xy.update_xaxes(range=[centre[0] - half, centre[0] + half])
+xy.update_yaxes(range=[centre[1] - half, centre[1] + half])
+tab_xy.plotly_chart(plot_style(xy, "x", "y", square=True), width="stretch", theme=None)
 
-order_fig = go.Figure()
-order_fig.add_scatter(x=results["sequence"], y=results["L*"], mode="lines+markers", text=text,
-                      hoverinfo="text+y", line=dict(color="#086a6a"), name="L*")
-order_fig.add_scatter(x=results["sequence"], y=100 * results["luminous_T"], mode="lines+markers",
-                      text=text, hoverinfo="text+y", line=dict(color="#b07a1f", dash="dot"),
-                      name=f"{tau_label} (%)", yaxis="y2")
-order_fig.add_vline(x=row["sequence"], line_dash="dot")
-order_fig.update_layout(xaxis_title="Measurement order", yaxis_title="L*", height=300,
-                        yaxis2=dict(title=f"{tau_label} (%)", overlaying="y", side="right"),
-                        margin=dict(t=30, b=10), legend=dict(orientation="h"))
+lightness = go.Figure()
+x_axis = "potential_V" if results["potential_V"].notna().all() else "sequence"
+lightness.add_scatter(x=results[x_axis], y=results["L*"], mode="lines+markers", text=order,
+                      hoverinfo="text+y", line=dict(color="black", width=1.5), name="L*")
+lightness.add_scatter(x=results[x_axis], y=100 * results["luminous_T"], mode="lines+markers",
+                      text=order, hoverinfo="text+y", yaxis="y2",
+                      line=dict(color="#777", width=1.5, dash="dash"), name=tau_name)
+plot_style(lightness, "Potential (V)" if x_axis == "potential_V" else "Measurement order", "L*")
+lightness.update_layout(showlegend=True, legend=dict(x=0.99, xanchor="right", y=0.99),
+                        yaxis2=dict(title=tau_name, overlaying="y", side="right"),
+                        margin=dict(r=60))
+tab_l.plotly_chart(lightness, width="stretch", theme=None)
 
-a, b = st.columns(2)
-a.plotly_chart(spectrum, width="stretch")
-with b:
-    tab_lab, tab_xy = st.tabs(["a*–b*", "CIE 1931 xy"])
-    tab_lab.plotly_chart(lab_fig, width="stretch")
-    with tab_xy:
-        st.plotly_chart(xy_fig, width="stretch")
-        st.checkbox("Zoom to the data", value=True, key="xy_zoom")
-st.plotly_chart(order_fig, width="stretch")
-
-st.subheader("Compare two states")
-p1, p2 = st.columns(2)
-state_a = p1.selectbox("State A", computable, format_func=labels.get, key="pair_a")
-state_b = p2.selectbox("State B", computable, index=len(computable) - 1, format_func=labels.get,
-                       key="pair_b")
+# Comparison
+st.header("Comparison of two states")
+first, second = st.columns(2)
+state_a = first.selectbox("State A", computable, format_func=labels.get, key="pair_a")
+state_b = second.selectbox("State B", computable, index=len(computable) - 1,
+                           format_func=labels.get, key="pair_b")
 try:
     pair = compare(results, state_a, state_b)
-    st.markdown(f"ΔE00 = **{pair['dE00']:.2f}** · ΔE\\*ab = {pair['dEab']:.2f} · "
-                f"ΔL\\* = {pair['dL*']:+.2f} · Δa\\* = {pair['da*']:+.2f} · "
-                f"Δb\\* = {pair['db*']:+.2f} · Δ{tau_label} = {100 * pair['d_luminous_T']:+.1f} pp "
-                f"(optical reference: {pair['optical_reference']}, geometry: {pair['geometry']})")
+    plain_table(pd.DataFrame({
+        "Quantity": ["ΔE00", "ΔE*ab", "ΔL*", "Δa*", "Δb*", f"Δ{tau_name}"],
+        "B minus A": [number(pair["dE00"]), number(pair["dEab"]), number(pair["dL*"]),
+                      number(pair["da*"]), number(pair["db*"]),
+                      number(100 * pair["d_luminous_T"], 1)],
+    }))
 except ValueError as error:
-    st.warning(str(error))
+    st.markdown(f"Not compared: {error}.")
 
+# Forward and reverse scans
+st.header("Forward and reverse scans")
 pairs = hysteresis_pairs(results)
 summary = hysteresis_summary(pairs)
-st.subheader("Forward vs reverse at the same potential")
 if summary is None:
-    st.caption("No pairs: this needs forward and reverse states measured at the same potential "
-               "('branch' in the file, or derive it from the potential order for wide tables).")
+    st.markdown("The data contain no forward and reverse states at the same potential.")
 else:
-    h1, h2 = st.columns([1, 2])
-    h1.metric("Largest ΔE00", f"{summary['max_dE00']:.2f}",
-              f"at {summary['at_potential_V']:g} V, cycle {summary['cycle']}", delta_color="off")
-    h1.metric("Mean ΔE00", f"{summary['mean_dE00']:.2f}", f"{summary['pairs']} pairs",
-              delta_color="off")
-    hyst_fig = go.Figure()
-    for cycle, group in pairs.dropna(subset=["dE00"]).groupby("cycle", sort=False):
-        group = group.sort_values("potential_V")
-        hyst_fig.add_scatter(x=group["potential_V"], y=group["dE00"], mode="lines+markers",
-                             name=f"cycle {cycle}",
-                             text=[f"{f} ↔ {r}" for f, r in zip(group["forward_state"],
-                                                                group["reverse_state"])])
-    hyst_fig.update_layout(xaxis_title="Potential (V)", yaxis_title="ΔE00 (reverse vs forward)",
-                           height=260, margin=dict(t=20, b=10), yaxis_rangemode="tozero")
-    h2.plotly_chart(hyst_fig, width="stretch")
-    st.caption("Potentials are matched within 1 mV and never interpolated; a turning point "
-               "measured on one branch only has no pair. Differences are reverse − forward.")
-    st.dataframe(pairs, width="stretch", hide_index=True)
-
-with st.expander("Publication figures (SVG / PDF / PNG)"):
-    st.caption("Single-column width (3.35 in), editable text in SVG, 600 dpi PNG. Markers use "
-               "each state's sRGB colour; reverse branches are dashed.")
-    fmt = st.radio("Format", FORMATS, horizontal=True, key="fig_fmt")
-    if st.toggle("Prepare figures", key="fig_on"):
-        try:
-            rendered = {n: render(f, fmt) for n, f in
-                        build_all(series, results, settings, pairs).items()}
-        except ImportError as error:
-            st.error(str(error))
-            rendered = {}
-        if rendered:
-            archive = io.BytesIO()
-            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
-                for n, data in rendered.items():
-                    zf.writestr(f"{n}.{fmt}", data)
-            st.download_button(f"All figures (.zip, {fmt})", archive.getvalue(),
-                               file_name=f"colorlab_figures_{fmt}.zip", mime="application/zip")
-            cols = st.columns(len(rendered))
-            for col, (n, data) in zip(cols, rendered.items()):
-                col.download_button(n, data, file_name=f"{n}.{fmt}", key=f"dl_{n}")
-            if fmt == "png":
-                st.image(rendered["ab_path"], width=360)
+    st.markdown(f"Largest ΔE00 between the scans is {summary['max_dE00']:.2f} at "
+                f"{summary['at_potential_V']:g} V (cycle {summary['cycle']}); the mean over "
+                f"{summary['pairs']} potentials is {summary['mean_dE00']:.2f}. Potentials are "
+                "matched, not interpolated.")
+    table = pairs[["cycle", "potential_V", "forward_state", "reverse_state", "dE00", "dEab",
+                   "d_luminous_T"]].copy()
+    table["d_luminous_T"] *= 100
+    table.columns = ["Cycle", "Potential (V)", "Forward", "Reverse", "ΔE00", "ΔE*ab",
+                     f"Δ{tau_name}"]
+    table["Potential (V)"] = table["Potential (V)"].map(lambda v: f"{v:g}")
+    for column in table.columns[4:]:
+        table[column] = table[column].map(number)
+    if len(table) <= 30:
+        plain_table(table)
+    else:
+        st.dataframe(table, hide_index=True)
 
 full_capable, _ = spectra_on(series, PROFILES["full"])
 if full_capable:
-    with st.expander("Profile check: full (360–830 nm, 1 nm) vs visible (380–780 nm, 5 nm)"):
-        check = profile_check(series, settings)
-        worst = check["dE00_full_vs_visible"].max()
-        st.metric("Largest ΔE00 between the profiles", f"{worst:.4f}")
-        st.caption("Same illuminant and observer; only the wavelength range and step differ. "
-                   "A small value means the visible profile is enough for this measurement.")
-        st.dataframe(check, width="stretch", hide_index=True)
+    st.header("Wavelength range check")
+    check = profile_check(series, settings)
+    st.markdown(f"Largest ΔE00 between 360-830 nm (1 nm) and 380-780 nm (5 nm): "
+                f"{check['dE00_full_vs_visible'].max():.4f}.")
 
-st.subheader("All states")
-st.dataframe(results, width="stretch", hide_index=True)
+# Results and downloads
+st.header("Results")
+summary_table = pd.DataFrame({
+    "No.": results["sequence"].map(lambda v: f"{v:g}"), "State": results["state_id"],
+    "Potential (V)": results["potential_V"].map(lambda v: "" if pd.isna(v) else f"{v:g}"),
+    "Branch": results["branch"].replace("unreported", ""),
+    "L*": results["L*"].map(number), "a*": results["a*"].map(number),
+    "b*": results["b*"].map(number), tau_name: (100 * results["luminous_T"]).map(
+        lambda v: number(v, 1)), "ΔE00": results["dE00"].map(number)})
+if results["potential_V"].isna().all():
+    summary_table["Potential (V)"] = results["time_s"].map(lambda v: "" if pd.isna(v) else f"{v:g}")
+    summary_table = summary_table.rename(columns={"Potential (V)": "Time (s)"})
+if (summary_table["Branch"] == "").all():
+    summary_table = summary_table.drop(columns="Branch")
+if len(summary_table) <= 30:
+    plain_table(summary_table)
+else:
+    st.dataframe(summary_table, hide_index=True)
 if series.issues:
-    st.subheader("Data-quality notes")
-    st.dataframe(pd.DataFrame([i.__dict__ for i in series.issues]), width="stretch",
-                 hide_index=True)
+    st.subheader("Data checks")
+    st.dataframe(pd.DataFrame([i.__dict__ for i in series.issues]), hide_index=True)
 
 record = settings_record(series, settings, results, input_bytes=raw,
                          import_options=asdict(options) if options else None)
 record["input"]["file"] = name
+st.subheader("Download")
 d1, d2, d3 = st.columns(3)
 d1.download_button("coordinates.csv", results.to_csv(index=False, float_format="%.6f"),
                    file_name="coordinates.csv", mime="text/csv")
 d2.download_button("settings.json", json.dumps(record, indent=2, default=str),
                    file_name="settings.json", mime="application/json")
 if options:
-    converted = wide_to_long(read_table(raw, name), options)
-    d3.download_button("series as long CSV", converted.to_csv(index=False),
-                       file_name="series_long.csv", mime="text/csv",
-                       help="the converted table in the data-contract format")
+    d3.download_button("series_long.csv",
+                       wide_to_long(read_table(raw, name), options).to_csv(index=False),
+                       file_name="series_long.csv", mime="text/csv")
+
+fmt = st.radio("Figure format", FORMATS, horizontal=True, key="fig_fmt")
+if st.button("Prepare figures", key="fig_on"):
+    try:
+        rendered = {n: render(f, fmt) for n, f in build_all(series, results, settings, pairs).items()}
+    except ImportError as error:
+        st.error(str(error))
+        rendered = {}
+    if rendered:
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+            for n, data in rendered.items():
+                zf.writestr(f"{n}.{fmt}", data)
+        st.download_button(f"Figures ({fmt}, zip)", archive.getvalue(),
+                           file_name=f"colorlab_figures_{fmt}.zip", mime="application/zip")

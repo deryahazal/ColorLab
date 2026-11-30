@@ -87,7 +87,7 @@ class Settings:
 
     def label(self) -> str:
         p = self.profile
-        return f"{self.illuminant}, {self.observer_label}, {p.start:g}–{p.end:g} nm / {p.step:g} nm"
+        return f"{self.illuminant}, {self.observer_label}, {p.start:g}-{p.end:g} nm / {p.step:g} nm"
 
     def to_dict(self) -> dict:
         return {

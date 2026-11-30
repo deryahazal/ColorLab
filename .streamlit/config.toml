@@ -3,3 +3,11 @@ address = "localhost"
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+base = "light"
+font = "serif"
+primaryColor = "#333333"
+
+[client]
+toolbarMode = "minimal"

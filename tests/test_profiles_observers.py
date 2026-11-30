@@ -124,7 +124,7 @@ def test_settings_validation_and_labels():
     with pytest.raises(ValueError):
         Settings(observer="CIE 2015 2 Degree Standard Observer")
     assert Settings().is_tau_v and not Settings("D65", OBSERVER_10).is_tau_v
-    assert Settings("A", OBSERVER_10, FULL).label() == "A, 10°, 360–830 nm / 1 nm"
+    assert Settings("A", OBSERVER_10, FULL).label() == "A, 10°, 360-830 nm / 1 nm"
     assert "illuminant_source" in Settings().to_dict()
 
 
@@ -135,7 +135,7 @@ def test_cli_full_profile_10_degree(tmp_path, capsys):
     assert main(["analyze", str(csv), "--profile", "full", "--observer", "10",
                  "--profile-check", "--out", str(out)]) == 0
     text = capsys.readouterr().out
-    assert "10°, 360–830 nm / 1 nm" in text and "largest dE00 between profiles" in text
+    assert "10°, 360-830 nm / 1 nm" in text and "largest dE00 between profiles" in text
     assert len(pd.read_csv(out / "profile_check.csv")) == 9
     import json
     settings = json.loads((out / "settings.json").read_text(encoding="utf-8"))["settings"]
