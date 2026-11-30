@@ -2,6 +2,9 @@
 
 ## Unreleased (0.1.0.dev0)
 
+- Shorter README with two example figures; options, outputs and instrument formats moved
+  to `docs/usage.md`.
+
 - Fix: data-quality issues now report the real line in the file. Comment and blank lines
   in long CSVs, and blank rows above the header of wide tables, no longer shift the numbers;
   for wide tables the line points into the original table.

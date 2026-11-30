@@ -1,0 +1,90 @@
+# Using ColorLab
+
+## Install
+
+```
+py -m venv .venv
+.venv\Scripts\activate
+py -m pip install -e ".[app]"
+```
+
+On macOS/Linux use `python3 -m venv .venv` and `source .venv/bin/activate`.
+Extras: `app` (Streamlit app, Excel, figures), `excel` (openpyxl), `figures` (matplotlib),
+`dev` (tests).
+
+## Local app
+
+```
+py -m streamlit run app/streamlit_app.py
+```
+
+Runs on `localhost` only. Load a file or an example, choose illuminant, observer and
+profile, move through the measured states, compare two states, and download
+`coordinates.csv`, `settings.json` and publication figures.
+
+## Command line
+
+```
+py -m colorlab analyze examples/hysteresis_scan.csv --compare c1_f03 c1_r07 --out results --figures svg,png
+py -m colorlab analyze examples/hysteresis_scan_360-830nm_1nm.csv --profile full --observer 10 --profile-check
+```
+
+| Option | Meaning |
+|---|---|
+| `--illuminant D65\|A` | CIE illuminant (default D65) |
+| `--observer 2\|10` | CIE 1931 2° or CIE 1964 10° observer (default 2) |
+| `--profile visible\|full` | 380–780 nm / 5 nm (default) or 360–830 nm / 1 nm |
+| `--profile-check` | ΔE00 between the full and visible profile, state by state |
+| `--reference STATE` | reference state for ΔE (default: first computed state) |
+| `--compare A B` | difference between two states |
+| `--tolerance-V` | potential tolerance for forward/reverse pairing (default 0.001) |
+| `--out DIR` | write the result files below |
+| `--figures svg,pdf,png` | also write figures to `DIR/figures` |
+
+Files written with `--out`:
+
+- `coordinates.csv`: XYZ, xy, L\*a\*b\*, dominant wavelength, purity, luminous
+  transmittance and ΔE to the reference for every state
+- `hysteresis.csv`: forward vs reverse at the same potential (when branches are known)
+- `profile_check.csv`: with `--profile-check`
+- `issues.csv`: every data-quality decision, with the line in the input file
+- `settings.json`: illuminant, observer, grid, data sources, library versions and the
+  SHA-256 of the input file
+
+The input file is never modified.
+
+## Instrument exports (wide tables)
+
+One column per potential (or time), as most UV-Vis software writes them:
+
+```
+py -m colorlab analyze export.csv --layout shared --unit percent --infer-branches --optical-reference air
+py -m colorlab analyze export.csv --layout pairs --unit percent
+py -m colorlab convert export.xlsx --layout shared --unit percent --output series_long.csv
+```
+
+`shared` has one wavelength column; `pairs` has a wavelength/value pair per state.
+Column headers carry the axis (`0.4`, `+0,4 V`, `400 mV`, `30 s`). The unit is always
+declared; branches are derived from the potential order only with `--infer-branches`.
+`,` `;` and tab separators, decimal commas, UTF-8 and Windows-1254 text, and `.xlsx`
+workbooks are read. Details: [data_contract.md](data_contract.md).
+
+## What is computed
+
+- Weighted-ordinate summation; white = perfect transmitter under the same settings.
+- CIELAB, CIEDE2000 (kL = kC = kH = 1) and ΔE\*ab.
+- xy; dominant wavelength and excitation purity (purples: negative complementary
+  wavelength); luminous transmittance Y/100, which is the τv of ISO 9050 only for D65 with
+  the 2° observer.
+- An approximate sRGB swatch for the screen (Bradford adaptation, gamut flag).
+
+Colour is not computed when a spectrum does not cover the profile range or has a gap wider
+than the profile step. Missing ends are never extrapolated, and states measured against
+different optical references or geometries are not compared.
+
+## Limitations
+
+- Transmission only (no reflectance, emission or angle-resolved colour).
+- D65 above 780 nm is extended from the CIE daylight basis functions; it agrees with the
+  official CIE 1 nm table to 2.8e-5 ([validation.md](validation.md)).
+- The sRGB swatch is approximate, and only indicative for the 10° observer.
