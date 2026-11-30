@@ -127,6 +127,36 @@ def _data_rows(column: pd.Series) -> np.ndarray:
     return np.array(rows, dtype=int)
 
 
+def _is_number(cell: str) -> bool:
+    return bool(np.isfinite(to_number(pd.Series([cell])).iloc[0]))
+
+
+def _refuse_data_as_header(headers: list[str], layout: str, wl_col: int, line) -> None:
+    """Stop when the first row of a wide table is data rather than column headers.
+
+    Instrument exports often have no header row. Read naively, the first spectral row
+    would become the column headers: its values would be taken as potentials or times
+    and the row itself would be lost, without any error. A header row is recognised as
+    data when the wavelength column of a shared table holds a number, or when a column
+    pair holds a number both where its label belongs and above its value column.
+    """
+    if layout == "shared":
+        found = _is_number(headers[wl_col])
+        example = headers[wl_col]
+    else:
+        pairs = [(headers[j], headers[j + 1]) for j in range(0, len(headers) - 1, 2)]
+        numeric = [(a, b) for a, b in pairs if _is_number(a) and _is_number(b)]
+        found = bool(numeric)
+        example = numeric[0][0] if numeric else ""
+    if found:
+        hint = ("'Wavelength (nm), 0 V, -1.5 V, ...'" if layout == "shared" else
+                "'0 V,,-1.5 V,' above the column pairs")
+        raise DataContractError(
+            f"the first row of the table (line {line}) holds numbers, not column headers "
+            f"(e.g. {example!r} where a header is expected); the file seems to have no header "
+            f"row. Add one such as {hint} that gives the potential or time of every column.")
+
+
 def wide_to_long(raw: pd.DataFrame, options: WideOptions,
                  with_lines: bool = False) -> pd.DataFrame:
     """Convert a headerless wide table (as from :func:`read_table`) to the long format.
@@ -151,10 +181,11 @@ def wide_to_long(raw: pd.DataFrame, options: WideOptions,
     first = int(np.argmax(filled))
     headers = raw.iloc[first].str.strip().tolist()
     body = raw.iloc[first + 1:]
+    wl_col = next((i for i, h in enumerate(headers)
+                   if re.search(r"wave|nm|λ|lambda", h, re.IGNORECASE)), 0)
+    _refuse_data_as_header(headers, options.layout, wl_col, raw.index[first])
     states = []  # (header, wavelengths, values, file lines)
     if options.layout == "shared":
-        wl_col = next((i for i, h in enumerate(headers)
-                       if re.search(r"wave|nm|λ|lambda", h, re.IGNORECASE)), 0)
         rows = _data_rows(body.iloc[:, wl_col])
         if not rows.size:
             raise DataContractError("no numeric wavelengths found")

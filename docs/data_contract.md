@@ -53,6 +53,11 @@ rule in the table still holds. States are the columns, in measurement order.
 
 - **Column headers carry the experiment axis**: `0.4`, `+0,4 V`, `400 mV`, `-0.2 V vs Ag/AgCl`,
   `30 s`, `1.5 min`. A header with several numbers and no unit (`c1 0.4`) is refused.
+- **A header row is required.** Many instrument exports start directly with numbers. If the
+  wavelength header of a `shared` table, or both cells of a `pairs` column pair, are plain
+  numbers, the first row is data and the file is refused with the line number, instead of
+  reading the first spectrum as potentials. Plain numbers as *state* headers (`0`, `0.2`) are
+  still accepted.
 - **The unit is always declared by the user** (`--unit percent|fraction|decadic`).
 - **Branches** are derived from the order of potentials only with `--infer-branches`: the
   first sweep direction is `forward`, a turning point belongs to the sweep it ends, and a new

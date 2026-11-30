@@ -4,6 +4,10 @@
 
 - Figures and the README animation have no grey title text; potential labels are black.
 - README in plain text throughout: no small print, hyphens instead of en dashes.
+- Fix: a wide table without a header row is refused with a clear message. Before, its
+  first spectral row was silently read as the column headers: the values at the first
+  wavelength became potentials and that row was lost. Found with the viologen device
+  data of Otaegui et al. (2025, doi:10.34810/DATA2132), whose files have no header row.
 
 ## 0.1.0 (2026-11-30)
 

@@ -63,6 +63,25 @@ def test_parse_axis_refuses_ambiguous_headers(header):
         parse_axis(header, "potential_V")
 
 
+@pytest.mark.parametrize("layout, writer, skip", [("shared", wide_shared_text, 1),
+                                                  ("pairs", wide_pairs_text, 2)])
+def test_table_without_header_row_is_refused(layout, writer, skip):
+    """Instrument exports without a header must not have their first spectrum read as one."""
+    lines = writer(hysteresis_scan()).splitlines()[skip:]
+    with pytest.raises(DataContractError, match="no header row"):
+        _load("\n".join(lines) + "\n", layout)
+    # tab-separated, descending wavelengths, as in many UV-Vis exports
+    table = "\n".join(f"{1100 - i}\t0.1{i}\t0.2{i}" for i in range(5)) + "\n"
+    with pytest.raises(DataContractError, match="line 1"):
+        _load(table, "shared")
+
+
+def test_plain_number_headers_for_states_are_still_accepted():
+    lines = wide_shared_text(hysteresis_scan()).splitlines()
+    lines[0] = lines[0].replace(" V", "")  # '0,0.2,...' as state headers is fine
+    assert len(_load("\n".join(lines) + "\n", "shared").computable) == 9
+
+
 def test_wide_needs_a_declared_unit():
     raw = read_table(wide_shared_text(hysteresis_scan()).encode(), name="w.csv")
     with pytest.raises(DataContractError, match="unit"):
