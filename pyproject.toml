@@ -30,6 +30,10 @@ app = ["streamlit>=1.40", "plotly>=5.15", "colorlab[excel,figures]"]
 # scipy only lets the tests compare dominant wavelengths with colour-science's own routine
 dev = ["pytest>=8", "scipy>=1.10", "colorlab[app]"]
 
+[project.urls]
+Repository = "https://github.com/deryahazal/ColorLab"
+Changelog = "https://github.com/deryahazal/ColorLab/blob/main/CHANGELOG.md"
+
 [project.scripts]
 colorlab = "colorlab.cli:main"
 

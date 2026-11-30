@@ -32,7 +32,7 @@ First release.
   is about 10 times and computing 20-40 times faster.
 - `read_series` is split into one function per data-quality rule.
 
-- CIE 1964 10° observer (`--observer 10`) and the full 360–830 nm / 1 nm profile
+- CIE 1964 10° observer (`--observer 10`) and the full 360-830 nm / 1 nm profile
   (`--profile full`); D65 extended above 780 nm from the daylight basis functions,
   illuminant A from its formula.
 - Profile check (`--profile-check`, `profile_check.csv`, app expander): ΔE00 between the
@@ -45,7 +45,7 @@ First release.
 - Forward/reverse pairing at equal potentials per cycle (`hysteresis.csv`, summary in the CLI
   and the app); no interpolation between potentials.
 - Publication figures with matplotlib (`--figures svg,pdf,png`, zip download in the app):
-  a*–b* and xy paths, spectra coloured by potential, L* and luminous transmittance, and
+  a*-b* and xy paths, spectra coloured by potential, L* and luminous transmittance, and
   forward/reverse ΔE00.
 - The synthetic forward/reverse example now takes a different path back (an intermediate
   absorbing near 600 nm), so it shows a real colour hysteresis loop.
@@ -59,7 +59,7 @@ First release.
 - Separator detection (`,` `;` tab), decimal commas, UTF-8 / Windows-1254 decoding.
 
 - Colorimetric core: transmittance → XYZ → CIELAB, CIEDE2000 and ΔE*ab; D65 and A,
-  CIE 1931 2°, 380–780 nm / 5 nm.
+  CIE 1931 2°, 380-780 nm / 5 nm.
 - Long-format CSV importer with explicit units, absorbance (decadic) conversion and
   coverage / duplicate / sequence / reference checks.
 - Pair comparison, CSV/JSON export with input hash and library versions.

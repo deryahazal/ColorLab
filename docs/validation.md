@@ -16,8 +16,8 @@ They are not measurement uncertainties. All checks run with `py -m pytest`.
 | Figures | all five render as SVG (editable text), PDF and PNG (~600 dpi at single-column width), also with missing states and time series | `test_all_figures_render`, `test_figures_for_time_series_and_missing_states` |
 | 10° observer and full profile | neutral triple for every illuminant × observer × profile; visible profile equals colour-science `sd_to_XYZ` (Integration) within 1e-6 for 2° and 10°; full profile with illuminant A equals colour-science within 1e-6 | `test_profiles_observers.py` |
 | D65 white points | computed white within 2e-4 of the CIE chromaticities (0.31271, 0.32902) for 2° and (0.31382, 0.33100) for 10°, on both profiles; illuminant A likewise | `test_d65_white_point_matches_cie`, `test_illuminant_a_white_point` |
-| D65 above 780 nm | ±5 % change of the 781–830 nm extension moves L\*a\*b\* < 1e-4 | `test_d65_extension_above_780nm_does_not_matter` |
-| D65 against the official CIE 1 nm table | relative difference < 1e-4 over 360–830 nm; L\*a\*b\* within 1e-4 on the full profile, 2° and 10° (optional test, see below) | `test_d65_matches_the_official_cie_1nm_table` |
+| D65 above 780 nm | ±5 % change of the 781-830 nm extension moves L\*a\*b\* < 1e-4 | `test_d65_extension_above_780nm_does_not_matter` |
+| D65 against the official CIE 1 nm table | relative difference < 1e-4 over 360-830 nm; L\*a\*b\* within 1e-4 on the full profile, 2° and 10° (optional test, see below) | `test_d65_matches_the_official_cie_1nm_table` |
 | Full vs visible profile | smooth 1 nm film series: max ΔE00 between profiles < 0.01 (0.005 for 2°, 0.001 for 10° in the example) | `test_profile_check_on_a_1nm_series` |
 | Coverage and corrupted data | truncated range, interior gap, wrong unit, duplicates, shared sequence | `test_importer.py` |
 | Forward/reverse at the same potential | separate states, different colour | `test_forward_and_reverse_at_same_potential_stay_separate` |
@@ -26,7 +26,7 @@ They are not measurement uncertainties. All checks run with `py -m pytest`.
 
 ## D65 against the official CIE dataset
 
-The CIE publishes D65 at 1 nm over 300–830 nm (CIE standard illuminant D65,
+The CIE publishes D65 at 1 nm over 300-830 nm (CIE standard illuminant D65,
 doi:10.25039/CIE.DS.hjfjmt59, CC BY-SA 4.0). It is not bundled with ColorLab. With the CSV
 downloaded, the optional test compares it with ColorLab's D65:
 
@@ -39,10 +39,10 @@ Result on 26 November 2026 (colour-science 0.4.7):
 
 | Range | Largest relative difference |
 |---|---|
-| 300–359 nm | 4.0e-6 |
-| 360–379 nm | 8.4e-7 |
-| 380–780 nm | 7.7e-6 (5 nm points identical) |
-| 781–830 nm (extended from the daylight basis functions) | 2.8e-5 |
+| 300-359 nm | 4.0e-6 |
+| 360-379 nm | 8.4e-7 |
+| 380-780 nm | 7.7e-6 (5 nm points identical) |
+| 781-830 nm (extended from the daylight basis functions) | 2.8e-5 |
 
 Over 29 test spectra on the full profile the largest colour difference was ΔE00 = 1.9e-5
 (2°) and 1.7e-5 (10°); the D65 white points agree to six decimals

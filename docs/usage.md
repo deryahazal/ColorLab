@@ -33,7 +33,7 @@ py -m colorlab analyze examples/hysteresis_scan_360-830nm_1nm.csv --profile full
 |---|---|
 | `--illuminant D65\|A` | CIE illuminant (default D65) |
 | `--observer 2\|10` | CIE 1931 2° or CIE 1964 10° observer (default 2) |
-| `--profile visible\|full` | 380–780 nm / 5 nm (default) or 360–830 nm / 1 nm |
+| `--profile visible\|full` | 380-780 nm / 5 nm (default) or 360-830 nm / 1 nm |
 | `--profile-check` | ΔE00 between the full and visible profile, state by state |
 | `--reference STATE` | reference state for ΔE (default: first computed state) |
 | `--compare A B` | difference between two states |

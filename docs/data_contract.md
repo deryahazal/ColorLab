@@ -25,8 +25,8 @@ State-level columns must have one value per state; contradictions are errors.
 
 | Situation | Behaviour |
 |---|---|
-| Covers 380–780 nm, neighbouring points ≤ 5 nm apart | Linear interpolation onto the 5 nm grid; colour computed (default `visible` profile). |
-| Covers 360–830 nm, neighbouring points ≤ 1 nm apart | Also usable with the `full` profile (360–830 nm, 1 nm). |
+| Covers 380-780 nm, neighbouring points ≤ 5 nm apart | Linear interpolation onto the 5 nm grid; colour computed (default `visible` profile). |
+| Covers 360-830 nm, neighbouring points ≤ 1 nm apart | Also usable with the `full` profile (360-830 nm, 1 nm). |
 | Starts after 380 nm or ends before 780 nm | Spectrum shown, missing region shaded, colour **not** computed. |
 | Gap > 5 nm inside the range | Colour not computed; the gap is reported. |
 | Missing / unknown / mixed unit | State not computed. |

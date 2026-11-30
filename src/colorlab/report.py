@@ -30,17 +30,17 @@ from .importer import UNREPORTED, Series
 REFERENCES = {
     "cie15": "CIE (2018). <i>CIE 015:2018 Colorimetry</i>, 4th ed. Vienna: CIE. "
              '<a href="https://doi.org/10.25039/TR.015.2018">doi:10.25039/TR.015.2018</a>',
-    "iso11664-3": "ISO/CIE 11664-3:2019. <i>Colorimetry — Part 3: CIE tristimulus values.</i> "
+    "iso11664-3": "ISO/CIE 11664-3:2019. <i>Colorimetry - Part 3: CIE tristimulus values.</i> "
                   '<a href="https://doi.org/10.25039/DS11664-3.2019">'
                   "doi:10.25039/DS11664-3.2019</a>",
     "luo2001": "Luo, M. R., Cui, G. and Rigg, B. (2001). The development of the CIE 2000 "
                "colour-difference formula: CIEDE2000. <i>Color Research &amp; Application</i>, "
-               '26(5), 340–350. <a href="https://doi.org/10.1002/col.1049">doi:10.1002/col.1049</a>',
+               '26(5), 340-350. <a href="https://doi.org/10.1002/col.1049">doi:10.1002/col.1049</a>',
     "sharma2005": "Sharma, G., Wu, W. and Dalal, E. N. (2005). The CIEDE2000 color-difference "
                   "formula: implementation notes, supplementary test data, and mathematical "
-                  "observations. <i>Color Research &amp; Application</i>, 30(1), 21–30. "
+                  "observations. <i>Color Research &amp; Application</i>, 30(1), 21-30. "
                   '<a href="https://doi.org/10.1002/col.20070">doi:10.1002/col.20070</a>',
-    "iso9050": "ISO 9050:2003. <i>Glass in building — Determination of light transmittance, "
+    "iso9050": "ISO 9050:2003. <i>Glass in building - Determination of light transmittance, "
                "solar direct transmittance, total solar energy transmittance, ultraviolet "
                "transmittance and related glazing factors.</i> Geneva: ISO.",
     "colour": "Mansencal, T., Mauderer, M., Parsons, M. et al. <i>Colour</i> (colour-science), "
@@ -103,12 +103,12 @@ def _isnan(value) -> bool:
 
 
 def _num(value, digits: int = 2) -> str:
-    return "–" if _isnan(value) else f"{value:.{digits}f}"
+    return "-" if _isnan(value) else f"{value:.{digits}f}"
 
 
 def _signed(value, digits: int = 2) -> str:
     """Signed number with a true minus sign, for differences."""
-    return "–" if _isnan(value) else f"{value:+.{digits}f}".replace("-", "−")
+    return "-" if _isnan(value) else f"{value:+.{digits}f}".replace("-", "−")
 
 
 def _minus(text: str) -> str:
@@ -296,7 +296,7 @@ def _summary(results: pd.DataFrame, settings: Settings, pairs: pd.DataFrame | No
     reference = ok.loc[ok["state_id"] == ok["reference_state"]].iloc[0]
     text = (f"<p><strong>Summary.</strong> Colour coordinates were computed for {n_ok} of "
             f"{n_total} states under illuminant {_e(settings.illuminant)} with the "
-            f"{_e(settings.observer_label)} observer ({settings.profile.start:g}–"
+            f"{_e(settings.observer_label)} observer ({settings.profile.start:g}-"
             f"{settings.profile.end:g} nm, {settings.profile.step:g} nm). ")
     text += (f"The reference state {_e(reference['state_id'])} has <i>L</i>* = "
              f"{_num(reference['L*'])}, <i>a</i>* = {_minus(_num(reference['a*']))}, "
@@ -408,12 +408,12 @@ def _hysteresis_part(pairs: pd.DataFrame, settings: Settings, counter: _Counter,
 def _profile_part(check: pd.DataFrame, settings: Settings, counter: _Counter) -> str:
     compared = check.dropna(subset=["dE00_full_vs_visible"])
     if compared.empty:
-        return ("<p>No state was measured over 360–830 nm at 1 nm or finer, so the influence "
+        return ("<p>No state was measured over 360-830 nm at 1 nm or finer, so the influence "
                 "of the wavelength range could not be assessed.</p>")
     worst = compared.loc[compared["dE00_full_vs_visible"].idxmax()]
-    text = (f"<p>For the {len(compared)} states measured over 360–830 nm at 1 nm or finer, "
-            "colour was also computed on the full profile (360–830 nm, 1 nm) and on the "
-            f"visible profile (380–780 nm, 5 nm) with illuminant {_e(settings.illuminant)} and "
+    text = (f"<p>For the {len(compared)} states measured over 360-830 nm at 1 nm or finer, "
+            "colour was also computed on the full profile (360-830 nm, 1 nm) and on the "
+            f"visible profile (380-780 nm, 5 nm) with illuminant {_e(settings.illuminant)} and "
             f"the {_e(settings.observer_label)} observer. The largest difference between the two "
             f"was Δ<i>E</i><sub>00</sub> = {_num(worst['dE00_full_vs_visible'], 4)} (state "
             f"{_e(worst['state_id'])}); the mean was "
@@ -450,7 +450,7 @@ def _issues_section(series: Series, counter: _Counter) -> str:
         return shown + (f" … (+{len(rows) - 6})" if len(rows) > 6 else "")
 
     with_lines = any(i.rows for i in series.issues)
-    rows = [[_e(i.level), _e(i.state_id or "–"), _e(i.code)]
+    rows = [[_e(i.level), _e(i.state_id or "-"), _e(i.code)]
             + ([lines(i.rows)] if with_lines else []) + [_e(i.message)] for i in series.issues]
     headers = ["Level", "State", "Rule"] + (["Lines"] if with_lines else []) + ["Description"]
     number = counter.next_table()
@@ -462,13 +462,13 @@ def _issues_section(series: Series, counter: _Counter) -> str:
 def _reproducibility_section(record: dict, settings: Settings) -> str:
     s = record["settings"]
     items = [
-        ("Input file", f"<code>{_e(record['input'].get('file') or '–')}</code>"),
-        ("SHA-256", f"<code>{_e(record['input'].get('sha256') or '–')}</code>"),
+        ("Input file", f"<code>{_e(record['input'].get('file') or '-')}</code>"),
+        ("SHA-256", f"<code>{_e(record['input'].get('sha256') or '-')}</code>"),
         ("Quantity", _e(record["input"].get("quantity"))),
         ("Import options", f"<code>{_e(json.dumps(record['input'].get('import_options')))}</code>"),
         ("Illuminant", _e(s["illuminant"])),
         ("Observer", _e(s["observer"])),
-        ("Grid", f"{s['wavelength_start_nm']:g}–{s['wavelength_end_nm']:g} nm, "
+        ("Grid", f"{s['wavelength_start_nm']:g}-{s['wavelength_end_nm']:g} nm, "
                  f"{s['wavelength_step_nm']:g} nm"),
         ("Reference state", _e(record.get("reference_state"))),
         ("CIEDE2000 k<sub>L</sub>, k<sub>C</sub>, k<sub>H</sub>",
@@ -533,7 +533,7 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
             "Transmittance spectra of all states"))
         results_html.append(_figure(
             uris["ab_path"], counter.next_figure(),
-            "Trajectory of the states in the <i>a</i>*–<i>b</i>* plane in measurement order. "
+            "Trajectory of the states in the <i>a</i>*-<i>b</i>* plane in measurement order. "
             "Markers are filled with the approximate sRGB colour of each state, the open circle "
             "marks the reference state, and reverse-scan segments are dashed.",
             "Colour trajectory in the a*-b* plane"))
@@ -575,7 +575,7 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
 <main>
 <h1>{_e(title)}</h1>
 <div class="meta">Report generated by ColorLab {_e(__version__)} on {stamp}.<br>
-{_e(settings.label().replace("-", "–"))}; reference state {_e(record.get('reference_state') or '–')}.</div>
+{_e(settings.label())}; reference state {_e(record.get('reference_state') or '-')}.</div>
 <div class="abstract">{_summary(results, settings, pairs, series)}</div>
 <h2>1. Data</h2>
 {_data_section(series, results, record)}
