@@ -1,5 +1,7 @@
 # ColorLab
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24710851.svg)](https://doi.org/10.5281/zenodo.24710851)
+
 **Same transmittance at 550 nm. Different colour.**
 
 Electrochromic switching is usually reported at one wavelength. ColorLab reads the whole
@@ -56,4 +58,5 @@ to come. Details: [docs/validation.md](docs/validation.md) and
 ## License
 
 MIT © 2026 Derya Hazal Yıldırım. Colorimetric tables via
-[colour-science](https://www.colour-science.org/).
+[colour-science](https://www.colour-science.org/). How to cite: [CITATION.cff](CITATION.cff),
+archived on Zenodo as [doi:10.5281/zenodo.24710851](https://doi.org/10.5281/zenodo.24710851).
