@@ -549,7 +549,7 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
             "Lightness and luminous transmittance"))
     elif figures and any_colour:
         results_html.append('<p class="note">Figures were not included because matplotlib is not '
-                            'installed (<code>py -m pip install "colorlab[figures]"</code>).</p>')
+                            'installed (<code>python -m pip install "colorlab[figures]"</code>).</p>')
     if has_pairs:
         results_html.append("<h3>3.2 Forward and reverse scans</h3>")
         results_html.append(_hysteresis_part(pairs, settings, counter,

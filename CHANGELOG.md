@@ -1,5 +1,8 @@
 # Changelog
 
+Work on this tool began privately in summer 2026. The public history of this
+repository starts with the code prepared for the first public release.
+
 ## 0.1.1 (2026-12-01)
 
 - CITATION.cff with author, version and abstract, so the release can be cited.

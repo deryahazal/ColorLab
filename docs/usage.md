@@ -3,9 +3,9 @@
 ## Install
 
 ```
-py -m venv .venv
+python -m venv .venv
 .venv\Scripts\activate
-py -m pip install -e ".[app]"
+python -m pip install -e ".[app]"
 ```
 
 On macOS/Linux use `python3 -m venv .venv` and `source .venv/bin/activate`.
@@ -15,7 +15,7 @@ Extras: `app` (Streamlit app, Excel, figures), `excel` (openpyxl), `figures` (ma
 ## Local app
 
 ```
-py -m streamlit run app/streamlit_app.py
+python -m streamlit run app/streamlit_app.py
 ```
 
 Runs on `localhost` only. Load a file or an example, choose illuminant, observer and
@@ -25,8 +25,8 @@ profile, move through the measured states, compare two states, and download
 ## Command line
 
 ```
-py -m colorlab analyze examples/hysteresis_scan.csv --compare c1_f03 c1_r07 --out results --figures svg,png --report
-py -m colorlab analyze examples/hysteresis_scan_360-830nm_1nm.csv --profile full --observer 10 --profile-check
+python -m colorlab analyze examples/hysteresis_scan.csv --compare c1_f03 c1_r07 --out results --figures svg,png --report
+python -m colorlab analyze examples/hysteresis_scan_360-830nm_1nm.csv --profile full --observer 10 --profile-check
 ```
 
 | Option | Meaning |
@@ -80,9 +80,9 @@ report is written without figures. Text taken from the input file is escaped.
 One column per potential (or time), as most UV-Vis software writes them:
 
 ```
-py -m colorlab analyze export.csv --layout shared --unit percent --infer-branches --optical-reference air
-py -m colorlab analyze export.csv --layout pairs --unit percent
-py -m colorlab convert export.xlsx --layout shared --unit percent --output series_long.csv
+python -m colorlab analyze export.csv --layout shared --unit percent --infer-branches --optical-reference air
+python -m colorlab analyze export.csv --layout pairs --unit percent
+python -m colorlab convert export.xlsx --layout shared --unit percent --output series_long.csv
 ```
 
 `shared` has one wavelength column; `pairs` has a wavelength/value pair per state.

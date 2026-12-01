@@ -5,7 +5,7 @@ exported in coordinates.csv. Markers are filled with each state's approximate sR
 colour; forward branches are solid, reverse branches dashed; states without a colour
 break the line instead of being bridged.
 
-Needs the ``figures`` extra: ``py -m pip install "colorlab[figures]"``.
+Needs the ``figures`` extra: ``python -m pip install "colorlab[figures]"``.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ def _plt():
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError as error:  # pragma: no cover - depends on the environment
-        raise ImportError('figures need matplotlib: py -m pip install "colorlab[figures]"') from error
+        raise ImportError('figures need matplotlib: python -m pip install "colorlab[figures]"') from error
     return plt
 
 

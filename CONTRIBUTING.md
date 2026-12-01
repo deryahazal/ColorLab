@@ -10,14 +10,14 @@ Thank you for helping. Useful contributions right now:
 ## Development
 
 ```
-py -m venv .venv
+python -m venv .venv
 .venv\Scripts\activate
-py -m pip install -e ".[dev]"
-py -m pytest
+python -m pip install -e ".[dev]"
+python -m pytest
 ```
 
 If you change `colorlab/synthetic.py`, regenerate the examples with
-`py -m colorlab examples` and commit them.
+`python -m colorlab examples` and commit them.
 
 Keep numerical changes covered by a test with a stated tolerance and a source for the
 expected value. Do not change reported numbers to make a test pass.

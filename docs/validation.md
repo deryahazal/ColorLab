@@ -1,7 +1,7 @@
 # Validation
 
 Tolerances are engineering targets for the same spectrum, grid, white and observer.
-They are not measurement uncertainties. All checks run with `py -m pytest`.
+They are not measurement uncertainties. All checks run with `python -m pytest`.
 
 | Check | Target | Test |
 |---|---|---|
@@ -32,7 +32,7 @@ downloaded, the optional test compares it with ColorLab's D65:
 
 ```
 $env:COLORLAB_CIE_D65 = "C:\path\to\CIE_std_illum_D65.csv"
-py -m pytest tests/test_profiles_observers.py -k official
+python -m pytest tests/test_profiles_observers.py -k official
 ```
 
 Result on 26 November 2026 (colour-science 0.4.7):

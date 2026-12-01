@@ -1,6 +1,6 @@
 """Write the README animation, docs/images/hysteresis_scan.gif.
 
-    py docs/make_animation.py
+    python docs/make_animation.py
 
 A synthetic cyclic scan (0 -> +0.8 V -> 0 V in 0.05 V steps, see
 ``colorlab.synthetic.hysteresis_scan``) is analysed with the default settings, and every

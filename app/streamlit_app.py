@@ -1,4 +1,4 @@
-"""ColorLab local app: ``py -m streamlit run app/streamlit_app.py``."""
+"""ColorLab local app: ``python -m streamlit run app/streamlit_app.py``."""
 
 from __future__ import annotations
 

@@ -11,7 +11,7 @@ and every assumption written down.
 
 <p align="center"><img src="docs/images/hysteresis_scan.gif" width="880" alt="Animation of a cyclic potential scan, state by state: the transmission spectrum, the a*-b* colour path that the forward and reverse scans trace, and the colour with its L*a*b* values"></p>
 A synthetic cyclic scan from 0 V to +0.8 V and back to 0 V in 0.05 V steps. Every frame is
-one measured state; nothing is interpolated. Made with `py docs/make_animation.py`.
+one measured state; nothing is interpolated. Made with `python docs/make_animation.py`.
 
 <table>
 <tr>
@@ -38,9 +38,9 @@ Illuminant D65 or A, 2° or 10° observer, 380-780 nm at 5 nm or 360-830 nm at 1
 ## Quick start
 
 ```
-py -m pip install -e ".[app]"
-py -m streamlit run app/streamlit_app.py
-py -m colorlab analyze examples/hysteresis_scan.csv --out results --figures svg --report
+python -m pip install -e ".[app]"
+python -m streamlit run app/streamlit_app.py
+python -m colorlab analyze examples/hysteresis_scan.csv --out results --figures svg --report
 ```
 
 Options, outputs and instrument formats: [docs/usage.md](docs/usage.md).

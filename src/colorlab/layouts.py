@@ -67,7 +67,7 @@ def read_table(source, name: str | None = None, sheet: str | int | None = 0,
                                   dtype=str)
         except ImportError as error:
             raise DataContractError("reading Excel files needs openpyxl: "
-                                    "py -m pip install openpyxl") from error
+                                    "python -m pip install openpyxl") from error
         frame = frame.fillna("")
         frame.index = frame.index + (2 if header else 1)  # spreadsheet row numbers
         return frame

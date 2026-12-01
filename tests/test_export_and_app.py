@@ -52,7 +52,7 @@ def test_committed_examples_are_current(tmp_path):
     for path in generated:
         name = path.relative_to(tmp_path).as_posix()
         committed = ROOT / "examples" / name
-        assert committed.exists(), f"run `py -m colorlab examples` to create {name}"
+        assert committed.exists(), f"run `python -m colorlab examples` to create {name}"
         assert committed.read_text(encoding="utf-8") == path.read_text(encoding="utf-8"), \
             f"examples/{name} is stale"
 
