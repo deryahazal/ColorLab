@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use ColorLab, please cite it as below."
+title: "ColorLab: colour trajectories from potential- or time-resolved transmission spectra"
+type: software
+authors:
+  - family-names: "Yıldırım"
+    given-names: "Derya Hazal"
+repository-code: "https://github.com/deryahazal/ColorLab"
+version: 0.1.1
+date-released: 2026-12-01
+license: MIT
+abstract: >-
+  ColorLab reads the whole visible transmission spectrum of every measured state of an
+  electrochromic material and turns a potential- or time-resolved series into CIELAB
+  colour paths and CIEDE2000 colour differences. Measurement order is kept, forward and
+  reverse scans stay apart, spectra with incomplete coverage are not coloured, and every
+  setting is written to the output together with input file hashes. It provides a
+  command-line tool, a local app and a self-contained HTML report.
+keywords:
+  - electrochromic
+  - colorimetry
+  - CIELAB
+  - CIEDE2000
+  - spectroelectrochemistry
+  - UV-Vis

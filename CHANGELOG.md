@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-12-01)
 
+- CITATION.cff with author, version and abstract, so the release can be cited.
 - Figures and the README animation have no grey title text; potential labels are black.
 - README in plain text throughout: no small print, hyphens instead of en dashes.
 - Fix: a wide table without a header row is refused with a clear message. Before, its

@@ -1,6 +1,6 @@
 """ColorLab: colour trajectories from potential- or time-resolved transmission spectra."""
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 from .analysis import compare, compute  # noqa: E402
 from .core import VISIBLE, Settings  # noqa: E402
