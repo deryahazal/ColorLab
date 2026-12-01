@@ -4,6 +4,10 @@ The tool was developed intermittently over an extended period before its first
 public release; the public history of this repository begins with the code
 prepared for that release.
 
+## 0.1.3 (2026-12-01)
+
+- README: a short Context section on the research that led to the tool.
+
 ## 0.1.2 (2026-12-01)
 
 - Commands in the documentation, docstrings and install hints use `python` instead of the Windows `py` launcher,

@@ -24,6 +24,14 @@ one measured state; nothing is interpolated. Made with `python docs/make_animati
 </tr>
 </table>
 
+## Context
+
+I work with electrochromic polymers and UV-Vis spectroelectrochemistry, where a
+colour change is usually summarised by the optical contrast at one chosen wavelength.
+That number does not show what happens elsewhere in the spectrum, or which colours a
+film passes through at intermediate potentials. ColorLab makes the steps from a
+measured spectrum to a statement about colour explicit and repeatable.
+
 ## What you get
 
 - **Colour of every state**: L\*a\*b\*, CIEDE2000, xy, dominant wavelength, luminous transmittance
