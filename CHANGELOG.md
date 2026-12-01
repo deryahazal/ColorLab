@@ -1,7 +1,15 @@
 # Changelog
 
-Work on this tool began privately in summer 2026. The public history of this
-repository starts with the code prepared for the first public release.
+The tool was developed intermittently over an extended period before its first
+public release; the public history of this repository begins with the code
+prepared for that release.
+
+## 0.1.2 (2026-12-01)
+
+- Commands in the documentation, docstrings and install hints use `python` instead of the Windows `py` launcher,
+  so they run unchanged on every platform.
+- CITATION.cff lists only the concept DOI, which always resolves to the latest archived version.
+- The changelog describes how the tool was developed before its first public release.
 
 ## 0.1.1 (2026-12-01)
 

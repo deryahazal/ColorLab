@@ -11,10 +11,7 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.24710851
     description: "All versions (concept DOI)"
-  - type: doi
-    value: 10.5281/zenodo.24710852
-    description: "Version 0.1.1"
-version: 0.1.1
+version: 0.1.2
 date-released: 2026-12-01
 license: MIT
 abstract: >-
