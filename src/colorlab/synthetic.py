@@ -42,8 +42,9 @@ def same_at_550(n_states: int = 9) -> pd.DataFrame:
 
 
 def hysteresis_scan(step_V: float = 0.2, lag_V: float = 0.2, intermediate: float = 0.12,
-                    wavelengths: np.ndarray = GRID, uv_edge_nm: float | None = None) -> pd.DataFrame:
-    """One cyclic sweep 0 -> +0.8 V -> 0 in which the reverse branch lags behind.
+                    wavelengths: np.ndarray = GRID, uv_edge_nm: float | None = None,
+                    cycles: int = 1, noise_T: float = 0.0, seed: int = 0) -> pd.DataFrame:
+    """Cyclic sweeps 0 -> +0.8 V -> 0 in which the reverse branch lags behind.
 
     Colouring fraction u = clip((E - E_half) / 0.8 + 0.5, 0, 1) with E_half = 0.4 V on the
     forward branch and 0.4 V - lag_V on the reverse branch. The film moves from tilt(-0.001)
@@ -56,24 +57,34 @@ def hysteresis_scan(step_V: float = 0.2, lag_V: float = 0.2, intermediate: float
     ``uv_edge_nm`` multiplies every spectrum by a substrate-like absorption edge
     1 / (1 + exp(-(lambda - edge) / 8 nm)); use it with ``wavelengths=GRID_1NM`` for a
     series that supports the full 360-830 nm / 1 nm profile.
+
+    ``cycles`` repeats the sweep on the same film, and ``noise_T`` adds Gaussian noise
+    with this standard deviation (transmittance as a fraction, independent at every
+    wavelength, reproducible through ``seed``) to every measured spectrum. Together they
+    give a series whose repeatability can be estimated from the cycles.
     """
     forward = np.round(np.arange(0.0, 0.8 + 1e-9, step_V), 6)
     reverse = forward[::-1][1:]
     wl = np.asarray(wavelengths, dtype=float)
     band = np.exp(-(((wl - 600.0) / 50.0) ** 2))
     edge = 1.0 if uv_edge_nm is None else 1 / (1 + np.exp(-(wl - uv_edge_nm) / 8.0))
+    rng = np.random.default_rng(seed)
     rows, sequence = [], 0
-    for branch, potentials, e_half in (("forward", forward, 0.4), ("reverse", reverse, 0.4 - lag_V)):
-        for E in potentials:
-            sequence += 1
-            u = float(np.clip((E - e_half) / 0.8 + 0.5, 0, 1))
-            T = (1 - u) * tilt(-0.001, wl) + u * (0.8 * tilt(0.0006, wl))
-            if branch == "reverse":
-                T = T - intermediate * 4 * u * (1 - u) * band
-            T = T * edge
-            rows += _rows(f"c1_{branch[0]}{sequence:02d}", sequence, T, wl, potential_V=float(E),
-                          potential_reference="Ag/AgCl", cycle=1, branch=branch,
-                          optical_reference="air", geometry="direct")
+    for cycle in range(1, cycles + 1):
+        for branch, potentials, e_half in (("forward", forward, 0.4),
+                                           ("reverse", reverse, 0.4 - lag_V)):
+            for E in potentials:
+                sequence += 1
+                u = float(np.clip((E - e_half) / 0.8 + 0.5, 0, 1))
+                T = (1 - u) * tilt(-0.001, wl) + u * (0.8 * tilt(0.0006, wl))
+                if branch == "reverse":
+                    T = T - intermediate * 4 * u * (1 - u) * band
+                T = T * edge
+                if noise_T:
+                    T = T + rng.normal(0.0, noise_T, wl.size)
+                rows += _rows(f"c{cycle}_{branch[0]}{sequence:02d}", sequence, T, wl,
+                              potential_V=float(E), potential_reference="Ag/AgCl", cycle=cycle,
+                              branch=branch, optical_reference="air", geometry="direct")
     return pd.DataFrame(rows)
 
 
@@ -118,6 +129,7 @@ def write_examples(folder: str | Path) -> list[Path]:
         "hysteresis_scan.csv": hysteresis_scan(),
         "hysteresis_scan_400-750nm.csv": truncated(hysteresis_scan()),
         "hysteresis_scan_360-830nm_1nm.csv": hysteresis_scan(wavelengths=GRID_1NM, uv_edge_nm=370),
+        "hysteresis_scan_3cycles.csv": hysteresis_scan(cycles=3, noise_T=0.002, seed=1),
     }
     paths = []
     for name, frame in files.items():

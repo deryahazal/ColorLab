@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from . import __version__
-from .analysis import hysteresis_summary
+from .analysis import hysteresis_summary, repeatability_summary
 from .core import ILLUMINANT_SOURCES, OBSERVER_10, Settings
 from .importer import UNREPORTED, Series
 
@@ -242,7 +242,7 @@ def _data_section(series: Series, results: pd.DataFrame, record: dict) -> str:
     return "".join(parts)
 
 
-def _method_section(settings: Settings) -> str:
+def _method_section(settings: Settings, repeat_text: str = "") -> str:
     p = settings.profile
     observer = _observer_name(settings)
     tau = ("With CIE standard illuminant D65 and the 2° observer, whose <i>ȳ</i>(λ) equals the "
@@ -283,7 +283,20 @@ reported as negative values. {tau}</p>
 D65); colours outside the sRGB gamut are clipped for display only. No reported value is
 derived from the swatches. Calculations used ColorLab {_e(__version__)} with colour-science
 [6] for the tabulated colorimetric data and the CIELAB and colour-difference formulae.</p>
-"""
+{repeat_text}"""
+
+
+def _repeat_method(tolerance_V: float) -> str:
+    return (
+        "<p>Repeatability was estimated from repeated scans of the same film. States were "
+        "treated as repeats when they shared sample, specimen, optical reference, measurement "
+        f"geometry, scan branch and potential (within {1000 * tolerance_V:g} mV) but belonged "
+        "to a different cycle or replicate. Within each such group Δ<i>E</i><sub>00</sub> was "
+        "computed between every two states from different runs. A forward/reverse difference "
+        "is said to exceed the repeatability when it is larger than the largest of these "
+        "differences at the same potential on either branch. With few repeats this is a "
+        "descriptive comparison, not a statistical test. Any drift of the film from cycle to "
+        "cycle is part of the repeat differences, which makes the comparison conservative.</p>")
 
 
 def _summary(results: pd.DataFrame, settings: Settings, pairs: pd.DataFrame | None,
@@ -317,6 +330,10 @@ def _summary(results: pd.DataFrame, settings: Settings, pairs: pd.DataFrame | No
                  f"Δ<i>E</i><sub>00</sub> = {_num(summary['max_dE00'])} at "
                  f"{_g(summary['at_potential_V'])} V (cycle {_e(summary['cycle'])}), with a mean "
                  f"of {_num(summary['mean_dE00'])} over {summary['pairs']} matched potentials. ")
+        if summary["judged"]:
+            text += (f"In {summary['exceeding']} of these {summary['judged']} pairs the "
+                     "difference exceeds the largest difference between repeated scans at the "
+                     "same potential. ")
     errors = n_total - n_ok
     warnings = sum(1 for i in series.issues if i.level == "warning")
     if errors or warnings:
@@ -371,7 +388,8 @@ def _hysteresis_part(pairs: pd.DataFrame, settings: Settings, counter: _Counter,
     summary = hysteresis_summary(pairs)
     tau = "<i>τ</i><sub>v</sub>" if settings.is_tau_v else "<i>Y</i>"
     text = ("<p>Forward and reverse states were paired when they were measured at the same "
-            f"potential, within {1000 * tolerance_V:g} mV, in the same cycle; no values were "
+            f"potential, within {1000 * tolerance_V:g} mV, in the same cycle of the same film; no "
+            "values were "
             "interpolated between "
             "potentials, so a turning point measured on one branch only has no partner. "
             "Differences are reverse minus forward. ")
@@ -379,20 +397,41 @@ def _hysteresis_part(pairs: pd.DataFrame, settings: Settings, counter: _Counter,
         text += (f"Over {summary['pairs']} matched potentials the mean difference was "
                  f"Δ<i>E</i><sub>00</sub> = {_num(summary['mean_dE00'])}, and the largest, "
                  f"{_num(summary['max_dE00'])}, occurred at {_g(summary['at_potential_V'])} V "
-                 f"(cycle {_e(summary['cycle'])}). Whether such differences exceed the "
-                 "repeatability of the measurement cannot be judged from a single series; "
-                 "repeated scans of the same film are required for that comparison.")
+                 f"(cycle {_e(summary['cycle'])}). ")
+        if summary["judged"] == summary["pairs"]:
+            text += (f"{summary['exceeding']} of the {summary['pairs']} differences exceed the "
+                     "largest difference between repeated scans at the same potential "
+                     "(Section 3.2).")
+        elif summary["judged"]:
+            text += (f"Repeated scans exist at {summary['judged']} of these potentials; there "
+                     f"{summary['exceeding']} of the {summary['judged']} differences exceed the "
+                     "largest difference between repeats. At the other potentials the "
+                     "repeatability is unknown.")
+        else:
+            text += ("Whether such differences exceed the repeatability of the measurement "
+                     "cannot be judged from a single scan; repeated scans of the same film are "
+                     "required for that comparison.")
     text += "</p>"
-    rows = [[_e(r["cycle"]), _g(r["potential_V"]), _e(r["forward_state"]), _e(r["reverse_state"]),
-             _num(r["dE00"]), _num(r["dEab"]), _signed(r["dL*"]), _signed(r["da*"]),
-             _signed(r["db*"]), _signed(100 * r["d_luminous_T"], 1)]
-            for _, r in pairs.iterrows()]
+    judged = summary is not None and summary["judged"] > 0
+    rows = []
+    for _, r in pairs.iterrows():
+        row = [_e(r["cycle"]), _g(r["potential_V"]), _e(r["forward_state"]),
+               _e(r["reverse_state"]), _num(r["dE00"]), _num(r["dEab"]), _signed(r["dL*"]),
+               _signed(r["da*"]), _signed(r["db*"]), _signed(100 * r["d_luminous_T"], 1)]
+        if judged:
+            row += [_num(r["repeat_dE00"]), _num(r["ratio_to_repeat"], 1)]
+        rows.append(row)
+    headers = ["Cycle", "<i>E</i> (V)", "Forward", "Reverse", "Δ<i>E</i><sub>00</sub>",
+               "Δ<i>E</i>*<sub>ab</sub>", "Δ<i>L</i>*", "Δ<i>a</i>*", "Δ<i>b</i>*",
+               f"Δ{tau} (%)"]
+    caption = "Forward and reverse states at equal potential (reverse minus forward)."
+    if judged:
+        headers += ["Repeats", "Ratio"]
+        caption += (" Repeats: largest Δ<i>E</i><sub>00</sub> between repeated scans at this "
+                    "potential, on either branch; Ratio: Δ<i>E</i><sub>00</sub> divided by it.")
     number = counter.next_table()
-    table = _table(["Cycle", "<i>E</i> (V)", "Forward", "Reverse", "Δ<i>E</i><sub>00</sub>",
-                    "Δ<i>E</i>*<sub>ab</sub>", "Δ<i>L</i>*", "Δ<i>a</i>*", "Δ<i>b</i>*",
-                    f"Δ{tau} (%)"], rows,
-                   f'<span class="label">Table {number}.</span> Forward and reverse states at '
-                   "equal potential (reverse minus forward).", text_columns=(0, 2, 3))
+    table = _table(headers, rows, f'<span class="label">Table {number}.</span> {caption}',
+                   text_columns=(0, 2, 3))
     notes = [r["note"] for _, r in pairs.iterrows() if r["note"]]
     if notes:
         table += "".join(f'<p class="note">Note: {_e(n)}</p>' for n in dict.fromkeys(notes))
@@ -400,9 +439,52 @@ def _hysteresis_part(pairs: pd.DataFrame, settings: Settings, counter: _Counter,
     if figure_uri and len(valid):
         figure = _figure(figure_uri, counter.next_figure(),
                          "Δ<i>E</i><sub>00</sub> between reverse and forward states measured at "
-                         "the same potential, one line per cycle.",
+                         "the same potential, one line per cycle."
+                         + (" The grey area reaches the largest Δ<i>E</i><sub>00</sub> between "
+                            "repeated scans at each potential." if judged else ""),
                          "Forward versus reverse colour difference against potential")
     return text + table + figure
+
+
+def _repeat_part(repeat: pd.DataFrame, counter: _Counter) -> str:
+    summary = repeatability_summary(repeat)
+    if summary is None:
+        return ""
+    runs = (f"{summary['min_runs']}" if summary["min_runs"] == summary["max_runs"]
+            else f"{summary['min_runs']} to {summary['max_runs']}")
+    text = (f"<p>The film was measured in {runs} runs (cycles or replicates) at "
+            f"{summary['groups']} combinations of potential and branch, giving "
+            f"{summary['comparisons']} comparisons between repeats. Repeats differed by "
+            f"Δ<i>E</i><sub>00</sub> = {_num(summary['median_dE00'])} (median of the group "
+            f"means) and by at most {_num(summary['max_dE00'])}, at "
+            f"{_g(summary['at_potential_V'])} V on the {_e(summary['branch'])} branch.")
+    if summary["min_runs"] == 2:
+        text += (" Where only two runs exist, each limit rests on a single difference per "
+                 "branch and is correspondingly uncertain.")
+    text += "</p>"
+    rows = [[_e(r["branch"]), _g(r["potential_V"]), _g(r["runs"]), _num(r["max_dE00"]),
+             _num(r["mean_dE00"]), _e(r["states"].replace(";", ", "))]
+            for _, r in repeat.iterrows()]
+    multi = repeat[["sample_id", "specimen_id"]].drop_duplicates()
+    if len(multi) > 1:
+        for row, (_, r) in zip(rows, repeat.iterrows()):
+            row.insert(0, _e(" / ".join(v for v in (r["sample_id"], r["specimen_id"])
+                                        if v != UNREPORTED)))
+    number = counter.next_table()
+    headers = ["Branch", "<i>E</i> (V)", "Runs", "Largest Δ<i>E</i><sub>00</sub>",
+               "Mean Δ<i>E</i><sub>00</sub>", "States"]
+    text_columns = (0, 5)
+    if len(multi) > 1:
+        headers.insert(0, "Film")
+        text_columns = (0, 1, 6)
+    table = _table(headers, rows,
+                   f'<span class="label">Table {number}.</span> Colour differences between '
+                   "repeated measurements of the same branch at the same potential.",
+                   text_columns=text_columns)
+    notes = [n for n in repeat["note"] if n]
+    if notes:
+        table += "".join(f'<p class="note">Note: {_e(n)}</p>' for n in dict.fromkeys(notes))
+    return text + table
 
 
 def _profile_part(check: pd.DataFrame, settings: Settings, counter: _Counter) -> str:
@@ -488,28 +570,32 @@ def _reproducibility_section(record: dict, settings: Settings) -> str:
     )
 
 
-def _limitations() -> str:
+def _limitations(repeats: bool = False) -> str:
     return (
         "<p>ColorLab is numerically verified: its CIEDE2000 implementation reproduces the 34 "
         "published test pairs of Sharma et al. [4], and its tristimulus values agree with an "
         "independent summation of the tabulated CIE data and with the official CIE 1 nm D65 "
         "table. It has not yet been compared with an independent transmission colorimeter on "
         "a real film, so the results above are computational and not experimentally validated. "
-        "Colour differences describe differences between computed colours; they do not "
-        "include the uncertainty of the spectral measurement, which was not assessed here. "
+        "Colour differences describe differences between computed colours. "
+        + ("Their repeatability was estimated only from the repeated scans in this file; "
+           "the uncertainty of the spectrophotometer itself (photometric accuracy, wavelength "
+           "scale) is not included. " if repeats else
+           "They do not include the uncertainty of the spectral measurement, which was not "
+           "assessed here. ") +
         "The sRGB swatches are display aids and are not colour measurements.</p>")
 
 
 def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
                  record: dict, pairs: pd.DataFrame | None = None,
-                 check: pd.DataFrame | None = None, title: str | None = None,
-                 figures: bool = True, generated: datetime | None = None,
-                 tolerance_V: float = 1e-3) -> str:
+                 check: pd.DataFrame | None = None, repeat: pd.DataFrame | None = None,
+                 title: str | None = None, figures: bool = True,
+                 generated: datetime | None = None, tolerance_V: float = 1e-3) -> str:
     """The report as an HTML string.
 
-    ``record`` is :func:`colorlab.export.settings_record` for the same run; ``pairs`` and
-    ``check`` are the forward/reverse and profile tables when they were computed, and
-    ``tolerance_V`` the potential tolerance that ``pairs`` was built with. With
+    ``record`` is :func:`colorlab.export.settings_record` for the same run; ``pairs``,
+    ``check`` and ``repeat`` are the forward/reverse, profile and repeatability tables when
+    they were computed, and ``tolerance_V`` the potential tolerance they were built with. With
     ``figures=False`` (or without matplotlib) the figures are left out. ``generated`` fixes
     the time stamp, e.g. for reproducible output in tests.
     """
@@ -550,13 +636,21 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
     elif figures and any_colour:
         results_html.append('<p class="note">Figures were not included because matplotlib is not '
                             'installed (<code>python -m pip install "colorlab[figures]"</code>).</p>')
+    has_repeats = repeat is not None and repeatability_summary(repeat) is not None
+    sub = 1
+    if has_repeats:
+        sub += 1
+        results_html.append(f"<h3>3.{sub} Repeated scans</h3>")
+        results_html.append(_repeat_part(repeat, counter))
     if has_pairs:
-        results_html.append("<h3>3.2 Forward and reverse scans</h3>")
+        sub += 1
+        results_html.append(f"<h3>3.{sub} Forward and reverse scans</h3>")
         results_html.append(_hysteresis_part(pairs, settings, counter,
                                              uris.get("hysteresis") if uris else None,
                                              tolerance_V))
     if check is not None:
-        results_html.append(f"<h3>3.{3 if has_pairs else 2} Influence of the wavelength range</h3>")
+        sub += 1
+        results_html.append(f"<h3>3.{sub} Influence of the wavelength range</h3>")
         results_html.append(_profile_part(check, settings, counter))
 
     references = "".join(f"<li>{REFERENCES[k].format(version=_e(record['settings']['colour_science_version']))}</li>"
@@ -580,7 +674,7 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
 <h2>1. Data</h2>
 {_data_section(series, results, record)}
 <h2>2. Colorimetric method</h2>
-{_method_section(settings)}
+{_method_section(settings, _repeat_method(tolerance_V) if has_repeats else '')}
 <h2>3. Results</h2>
 {''.join(results_html)}
 <h2>4. Data quality</h2>
@@ -588,7 +682,7 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
 <h2>5. Reproducibility</h2>
 {_reproducibility_section(record, settings)}
 <h2>6. Limitations</h2>
-{_limitations()}
+{_limitations(has_repeats)}
 <h2>References</h2>
 <ol class="refs">{references}</ol>
 </main>

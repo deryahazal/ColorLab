@@ -7,7 +7,8 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from .analysis import compare, compute, hysteresis_pairs, hysteresis_summary, profile_check
+from .analysis import (compare, compute, hysteresis_pairs, hysteresis_summary, profile_check,
+                       repeatability, repeatability_summary)
 from .core import ILLUMINANTS, OBSERVERS, PROFILES, Settings
 from .export import settings_record, write_outputs
 from .importer import AXIS_COLUMNS, VALUE_COLUMNS, DataContractError
@@ -113,14 +114,31 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{issue.level}: [{issue.state_id or '-'}] {issue.message}", file=sys.stderr)
     pairs = hysteresis_pairs(results, args.tolerance_V)
     summary = hysteresis_summary(pairs)
+    repeat = repeatability(results, args.tolerance_V)
+    repeat_summary = repeatability_summary(repeat)
+    if repeat_summary:
+        print()
+        print("repeat measurements (same branch and potential, another cycle or replicate):")
+        print(repeat[["branch", "potential_V", "runs", "max_dE00", "mean_dE00"]].to_string(
+            index=False, float_format=lambda v: f"{v:.3f}"))
+        print(f"largest dE00 between repeats = {repeat_summary['max_dE00']:.2f} at "
+              f"{repeat_summary['at_potential_V']:g} V ({repeat_summary['branch']})")
     if summary:
         print()
         print("forward vs reverse at the same potential (reverse - forward):")
-        print(pairs[["cycle", "potential_V", "forward_state", "reverse_state", "dE00", "dEab",
-                     "d_luminous_T"]].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
+        columns = ["cycle", "potential_V", "forward_state", "reverse_state", "dE00", "dEab",
+                   "d_luminous_T"]
+        if summary["judged"]:
+            columns += ["repeat_dE00", "ratio_to_repeat"]
+        print(pairs[columns].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
         print(f"largest dE00 = {summary['max_dE00']:.2f} at {summary['at_potential_V']:g} V "
               f"(cycle {summary['cycle']}); mean {summary['mean_dE00']:.2f} over "
               f"{summary['pairs']} pairs")
+        if summary["judged"]:
+            print(f"{summary['exceeding']} of {summary['judged']} pairs differ by more than the "
+                  "largest difference between repeats at their potential")
+        else:
+            print("repeatability not assessed: the film was scanned only once")
     check = profile_check(series, settings) if args.profile_check else None
     if check is not None:
         print()
@@ -150,6 +168,10 @@ def main(argv: list[str] | None = None) -> int:
             path = Path(args.out) / "hysteresis.csv"
             pairs.to_csv(path, index=False, float_format="%.6f")
             print(f"wrote {path}")
+        if not repeat.empty:
+            path = Path(args.out) / "repeatability.csv"
+            repeat.to_csv(path, index=False, float_format="%.6f")
+            print(f"wrote {path}")
         if args.figures:
             from .figures import write_all
             formats = tuple(f.strip().lower() for f in args.figures.split(",") if f.strip())
@@ -161,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
             record = settings_record(series, settings, results, input_path=args.file,
                                      import_options=asdict(options) if options else None)
             path = write_report(Path(args.out) / "report.html", series, settings, results,
-                                record=record, pairs=pairs, check=check,
+                                record=record, pairs=pairs, check=check, repeat=repeat,
                                 tolerance_V=args.tolerance_V)
             print(f"wrote {path}")
     return 0
