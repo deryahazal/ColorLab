@@ -68,7 +68,7 @@ def test_streamlit_app_runs():
     assert any("Whether this exceeds" in m.value for m in app.markdown)
 
 
-def test_streamlit_app_shows_repeats():
+def test_streamlit_app_shows_cycle_variation():
     testing = pytest.importorskip("streamlit.testing.v1")
     pytest.importorskip("plotly")
     app = testing.AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=60)
@@ -76,7 +76,7 @@ def test_streamlit_app_shows_repeats():
     app.sidebar.selectbox[0].select("hysteresis_scan_3cycles.csv").run()
     assert not app.exception
     assert any("In 12 of 12 pairs" in m.value for m in app.markdown)
-    assert any(e.label.startswith("Repeated scans: 9 potentials") for e in app.expander)
+    assert any(e.label.startswith("Cycle-to-cycle variation: 9 potentials") for e in app.expander)
 
 
 def test_readme_animation_script_runs(tmp_path):

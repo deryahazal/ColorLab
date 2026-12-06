@@ -14,7 +14,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from colorlab.analysis import (compare, compute, hysteresis_pairs, hysteresis_summary,
-                               profile_check, repeatability, repeatability_summary)
+                               profile_check, cycle_variation, cycle_variation_summary)
 from colorlab.core import ILLUMINANTS, OBSERVERS, PROFILES, Settings, spectral_locus, white_xy
 from colorlab.export import settings_record
 from colorlab.figures import FORMATS, build_all, render
@@ -249,8 +249,8 @@ except ValueError as error:
 st.header("Forward and reverse scans")
 pairs = hysteresis_pairs(results)
 summary = hysteresis_summary(pairs)
-repeat = repeatability(results)
-repeat_summary = repeatability_summary(repeat)
+repeat = cycle_variation(results)
+repeat_summary = cycle_variation_summary(repeat)
 if summary is None:
     st.markdown("The data contain no forward and reverse states at the same potential.")
 else:
@@ -263,15 +263,15 @@ else:
                  "larger than the largest difference between repeated scans (same branch, "
                  "same potential, another cycle) at that potential.")
     else:
-        text += (" Whether this exceeds the repeatability of the measurement needs repeated "
+        text += (" Whether this exceeds the variation between cycles needs repeated "
                  "scans of the same film (two or more cycles).")
     st.markdown(text)
     columns = ["cycle", "potential_V", "forward_state", "reverse_state", "dE00", "dEab",
                "d_luminous_T"]
     names = ["Cycle", "Potential (V)", "Forward", "Reverse", "ΔE00", "ΔE*ab", f"Δ{tau_name}"]
     if summary["judged"]:
-        columns += ["repeat_dE00", "ratio_to_repeat"]
-        names += ["Between repeats", "Ratio"]
+        columns += ["cycle_variation_dE00", "ratio_to_cycle_variation"]
+        names += ["Between cycles", "Ratio"]
     table = pairs[columns].copy()
     table["d_luminous_T"] *= 100
     table.columns = names
@@ -283,8 +283,8 @@ else:
     else:
         st.dataframe(table, hide_index=True)
 if repeat_summary:
-    with st.expander(f"Repeated scans: {repeat_summary['groups']} potentials and branches, "
-                     f"largest ΔE00 between repeats {repeat_summary['max_dE00']:.2f}"):
+    with st.expander(f"Cycle-to-cycle variation: {repeat_summary['groups']} potentials and branches, "
+                     f"largest ΔE00 between cycles {repeat_summary['max_dE00']:.2f}"):
         rep = repeat[["branch", "potential_V", "runs", "max_dE00", "mean_dE00"]].copy()
         rep.columns = ["Branch", "Potential (V)", "Runs", "Largest ΔE00", "Mean ΔE00"]
         rep["Potential (V)"] = rep["Potential (V)"].map(lambda v: f"{v:g}")

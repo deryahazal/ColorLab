@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from . import __version__
-from .analysis import hysteresis_summary, repeatability_summary
+from .analysis import hysteresis_summary, cycle_variation_summary
 from .core import ILLUMINANT_SOURCES, OBSERVER_10, Settings
 from .importer import UNREPORTED, Series
 
@@ -33,6 +33,11 @@ REFERENCES = {
     "iso11664-3": "ISO/CIE 11664-3:2019. <i>Colorimetry - Part 3: CIE tristimulus values.</i> "
                   '<a href="https://doi.org/10.25039/DS11664-3.2019">'
                   "doi:10.25039/DS11664-3.2019</a>",
+    "iso11664-4": "ISO/CIE 11664-4:2019. <i>Colorimetry - Part 4: CIE 1976 L*a*b* colour "
+                  'space.</i> <a href="https://doi.org/10.25039/DS11664-4.2019">'
+                  "doi:10.25039/DS11664-4.2019</a>",
+    "iso11664-6": "ISO/CIE 11664-6:2022. <i>Colorimetry - Part 6: CIEDE2000 colour-difference "
+                  "formula.</i> Vienna: CIE; Geneva: ISO.",
     "luo2001": "Luo, M. R., Cui, G. and Rigg, B. (2001). The development of the CIE 2000 "
                "colour-difference formula: CIEDE2000. <i>Color Research &amp; Application</i>, "
                '26(5), 340-350. <a href="https://doi.org/10.1002/col.1049">doi:10.1002/col.1049</a>',
@@ -45,7 +50,11 @@ REFERENCES = {
                "transmittance and related glazing factors.</i> Geneva: ISO.",
     "colour": "Mansencal, T., Mauderer, M., Parsons, M. et al. <i>Colour</i> (colour-science), "
               "version {version}. "
-              '<a href="https://www.colour-science.org/">https://www.colour-science.org/</a>',
+              '<a href="https://doi.org/10.5281/zenodo.605791">doi:10.5281/zenodo.605791</a>',
+    "vim": "JCGM 200:2012. <i>International vocabulary of metrology - Basic and general "
+           "concepts and associated terms (VIM)</i>, 3rd ed. Sèvres: BIPM. "
+           '<a href="https://www.bipm.org/documents/20126/2071204/JCGM_200_2012.pdf">'
+           "JCGM_200_2012.pdf</a>",
 }
 
 CSS = """
@@ -247,11 +256,11 @@ def _method_section(settings: Settings, repeat_text: str = "") -> str:
     observer = _observer_name(settings)
     tau = ("With CIE standard illuminant D65 and the 2° observer, whose <i>ȳ</i>(λ) equals the "
            "photopic luminous efficiency <i>V</i>(λ), <i>Y</i>/100 is the luminous transmittance "
-           "<i>τ</i><sub>v</sub> defined in ISO 9050 [5], here evaluated on the computation grid."
+           "<i>τ</i><sub>v</sub> defined in ISO 9050 [7], here evaluated on the computation grid."
            if settings.is_tau_v else
            f"Because the calculation uses illuminant {_e(settings.illuminant)} and the "
            f"{_e(settings.observer_label)} observer, <i>Y</i>/100 is an illuminant-weighted "
-           "luminous transmittance and not the <i>τ</i><sub>v</sub> of ISO 9050 [5], which "
+           "luminous transmittance and not the <i>τ</i><sub>v</sub> of ISO 9050 [7], which "
            "requires D65 and the 2° observer.")
     return f"""
 <p>Tristimulus values were computed by weighted-ordinate summation on a uniform grid from
@@ -267,36 +276,46 @@ the {observer}. The illuminant was taken from the following source:
 1 nm, so every grid point is a tabulated value. Measured spectra were resampled onto the grid
 by linear interpolation; a state was computed only if its measurement covered the whole grid
 without any gap wider than one grid step, so interpolation never bridges more than
-{p.step:g} nm. Values are not extrapolated.</p>
+{p.step:g} nm. Linear interpolation is simpler than the higher-order methods (such as
+Sprague interpolation) that are usually recommended for spectral data; because it never spans
+more than one grid step here, the difference is small for smooth spectra. Values are not
+extrapolated.</p>
 <p>The reference white was the perfect transmitter (<i>T</i> = 1) under the same illuminant,
 observer and grid, so that it has <i>Y</i> = 100. CIELAB coordinates <i>L</i>*, <i>a</i>*,
-<i>b</i>* were obtained relative to this white [1]. Colour differences from the reference
+<i>b</i>* were obtained relative to this white [1, 3]. Colour differences from the reference
 state are given as CIEDE2000, Δ<i>E</i><sub>00</sub>, with parametric factors
-<i>k</i><sub>L</sub> = <i>k</i><sub>C</sub> = <i>k</i><sub>H</sub> = 1 [3, 4], and as the
-CIE 1976 difference Δ<i>E</i>*<sub>ab</sub>. Only states that share the optical reference and
+<i>k</i><sub>L</sub> = <i>k</i><sub>C</sub> = <i>k</i><sub>H</sub> = 1 [4-6], and as the
+CIE 1976 difference Δ<i>E</i>*<sub>ab</sub>. CIEDE2000 was derived for small colour
+differences; its reference conditions cover differences of up to 5 CIELAB units [4]. Larger
+values, such as those between distant states of a film, still order the states but are not
+proportional to the perceived difference. Only states that share the optical reference and
 measurement geometry of the reference state were compared with it. Chromaticity coordinates
 <i>x</i>, <i>y</i> were derived from <i>X</i>, <i>Y</i>, <i>Z</i>; the dominant wavelength and
 excitation purity were found by intersecting the ray from the white point through each
-chromaticity with the spectral locus, and complementary wavelengths of purple colours are
-reported as negative values. {tau}</p>
+chromaticity with the spectral locus. For purple colours the ray meets the purple line, and
+the complementary wavelength <i>λ</i><sub>c</sub> is given instead, with a negative sign (the
+convention of colour-science [8]). {tau}</p>
 <p>Colour swatches are approximate sRGB renderings for the screen (Bradford adaptation to
 D65); colours outside the sRGB gamut are clipped for display only. No reported value is
 derived from the swatches. Calculations used ColorLab {_e(__version__)} with colour-science
-[6] for the tabulated colorimetric data and the CIELAB and colour-difference formulae.</p>
+[8] for the tabulated colorimetric data and the CIELAB and colour-difference formulae.</p>
 {repeat_text}"""
 
 
 def _repeat_method(tolerance_V: float) -> str:
     return (
-        "<p>Repeatability was estimated from repeated scans of the same film. States were "
-        "treated as repeats when they shared sample, specimen, optical reference, measurement "
-        f"geometry, scan branch and potential (within {1000 * tolerance_V:g} mV) but belonged "
-        "to a different cycle or replicate. Within each such group Δ<i>E</i><sub>00</sub> was "
-        "computed between every two states from different runs. A forward/reverse difference "
-        "is said to exceed the repeatability when it is larger than the largest of these "
-        "differences at the same potential on either branch. With few repeats this is a "
-        "descriptive comparison, not a statistical test. Any drift of the film from cycle to "
-        "cycle is part of the repeat differences, which makes the comparison conservative.</p>")
+        "<p>Cycle-to-cycle variation was estimated from repeated scans of the same film. "
+        "States were treated as repeats when they shared sample, specimen, optical reference, "
+        f"measurement geometry, scan branch and potential (within {1000 * tolerance_V:g} mV) "
+        "but belonged to a different cycle or replicate scan. Within each such group "
+        "Δ<i>E</i><sub>00</sub> was computed between every two states from different runs. "
+        "Because the film may change between cycles, these differences combine the precision "
+        "of the measurement with any drift of the film; they are therefore not a "
+        "repeatability in the sense of the VIM [9], and comparisons against them are "
+        "conservative. A forward/reverse difference is said to exceed the cycle-to-cycle "
+        "variation when it is larger than the largest of these differences at the same "
+        "potential on either branch. With few cycles this is a descriptive comparison, not a "
+        "statistical test.</p>")
 
 
 def _summary(results: pd.DataFrame, settings: Settings, pairs: pd.DataFrame | None,
@@ -406,11 +425,11 @@ def _hysteresis_part(pairs: pd.DataFrame, settings: Settings, counter: _Counter,
             text += (f"Repeated scans exist at {summary['judged']} of these potentials; there "
                      f"{summary['exceeding']} of the {summary['judged']} differences exceed the "
                      "largest difference between repeats. At the other potentials the "
-                     "repeatability is unknown.")
+                     "cycle-to-cycle variation is unknown.")
         else:
-            text += ("Whether such differences exceed the repeatability of the measurement "
-                     "cannot be judged from a single scan; repeated scans of the same film are "
-                     "required for that comparison.")
+            text += ("Whether such differences exceed the variation between repeated scans "
+                     "cannot be judged from a single scan; at least two cycles of the same film "
+                     "are required for that comparison.")
     text += "</p>"
     judged = summary is not None and summary["judged"] > 0
     rows = []
@@ -419,15 +438,15 @@ def _hysteresis_part(pairs: pd.DataFrame, settings: Settings, counter: _Counter,
                _e(r["reverse_state"]), _num(r["dE00"]), _num(r["dEab"]), _signed(r["dL*"]),
                _signed(r["da*"]), _signed(r["db*"]), _signed(100 * r["d_luminous_T"], 1)]
         if judged:
-            row += [_num(r["repeat_dE00"]), _num(r["ratio_to_repeat"], 1)]
+            row += [_num(r["cycle_variation_dE00"]), _num(r["ratio_to_cycle_variation"], 1)]
         rows.append(row)
     headers = ["Cycle", "<i>E</i> (V)", "Forward", "Reverse", "Δ<i>E</i><sub>00</sub>",
                "Δ<i>E</i>*<sub>ab</sub>", "Δ<i>L</i>*", "Δ<i>a</i>*", "Δ<i>b</i>*",
                f"Δ{tau} (%)"]
     caption = "Forward and reverse states at equal potential (reverse minus forward)."
     if judged:
-        headers += ["Repeats", "Ratio"]
-        caption += (" Repeats: largest Δ<i>E</i><sub>00</sub> between repeated scans at this "
+        headers += ["Between cycles", "Ratio"]
+        caption += (" Between cycles: largest Δ<i>E</i><sub>00</sub> between repeated scans at this "
                     "potential, on either branch; Ratio: Δ<i>E</i><sub>00</sub> divided by it.")
     number = counter.next_table()
     table = _table(headers, rows, f'<span class="label">Table {number}.</span> {caption}',
@@ -447,7 +466,7 @@ def _hysteresis_part(pairs: pd.DataFrame, settings: Settings, counter: _Counter,
 
 
 def _repeat_part(repeat: pd.DataFrame, counter: _Counter) -> str:
-    summary = repeatability_summary(repeat)
+    summary = cycle_variation_summary(repeat)
     if summary is None:
         return ""
     runs = (f"{summary['min_runs']}" if summary["min_runs"] == summary["max_runs"]
@@ -573,16 +592,19 @@ def _reproducibility_section(record: dict, settings: Settings) -> str:
 def _limitations(repeats: bool = False) -> str:
     return (
         "<p>ColorLab is numerically verified: its CIEDE2000 implementation reproduces the 34 "
-        "published test pairs of Sharma et al. [4], and its tristimulus values agree with an "
+        "published test pairs of Sharma et al. [6], and its tristimulus values agree with an "
         "independent summation of the tabulated CIE data and with the official CIE 1 nm D65 "
         "table. It has not yet been compared with an independent transmission colorimeter on "
         "a real film, so the results above are computational and not experimentally validated. "
         "Colour differences describe differences between computed colours. "
-        + ("Their repeatability was estimated only from the repeated scans in this file; "
+        + ("Their cycle-to-cycle variation was estimated only from the repeated scans in "
+           "this file; "
            "the uncertainty of the spectrophotometer itself (photometric accuracy, wavelength "
            "scale) is not included. " if repeats else
            "They do not include the uncertainty of the spectral measurement, which was not "
            "assessed here. ") +
+        "CIEDE2000 values above about 5 lie outside the reference conditions of the formula "
+        "[4]; they order states but do not measure how much larger a difference looks. "
         "The sRGB swatches are display aids and are not colour measurements.</p>")
 
 
@@ -594,7 +616,7 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
     """The report as an HTML string.
 
     ``record`` is :func:`colorlab.export.settings_record` for the same run; ``pairs``,
-    ``check`` and ``repeat`` are the forward/reverse, profile and repeatability tables when
+    ``check`` and ``repeat`` are the forward/reverse, profile and cycle-to-cycle tables when
     they were computed, and ``tolerance_V`` the potential tolerance they were built with. With
     ``figures=False`` (or without matplotlib) the figures are left out. ``generated`` fixes
     the time stamp, e.g. for reproducible output in tests.
@@ -636,11 +658,11 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
     elif figures and any_colour:
         results_html.append('<p class="note">Figures were not included because matplotlib is not '
                             'installed (<code>python -m pip install "colorlab[figures]"</code>).</p>')
-    has_repeats = repeat is not None and repeatability_summary(repeat) is not None
+    has_repeats = repeat is not None and cycle_variation_summary(repeat) is not None
     sub = 1
     if has_repeats:
         sub += 1
-        results_html.append(f"<h3>3.{sub} Repeated scans</h3>")
+        results_html.append(f"<h3>3.{sub} Cycle-to-cycle variation</h3>")
         results_html.append(_repeat_part(repeat, counter))
     if has_pairs:
         sub += 1
@@ -654,7 +676,8 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
         results_html.append(_profile_part(check, settings, counter))
 
     references = "".join(f"<li>{REFERENCES[k].format(version=_e(record['settings']['colour_science_version']))}</li>"
-                         for k in ("cie15", "iso11664-3", "luo2001", "sharma2005", "iso9050", "colour"))
+                         for k in ("cie15", "iso11664-3", "iso11664-4", "iso11664-6", "luo2001",
+                                   "sharma2005", "iso9050", "colour", "vim"))
     stamp = generated.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")  # locale-free
     return f"""<!DOCTYPE html>
 <html lang="en">

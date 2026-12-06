@@ -197,16 +197,16 @@ def hysteresis(pairs: pd.DataFrame):
     """ΔE00 between forward and reverse states at the same potential, one line per cycle.
 
     When the film was scanned more than once, a grey area shows the largest ΔE00 between
-    repeats at each potential: forward/reverse differences above it exceed what the
-    measurement repeats within."""
+    cycles at each potential: forward/reverse differences above it exceed the cycle-to-cycle
+    variation."""
     plt = _plt()
     with plt.rc_context(_STYLE):
         fig, ax = plt.subplots(figsize=(SINGLE_COLUMN_IN, SINGLE_COLUMN_IN * 0.7))
-        repeat = (pairs.dropna(subset=["repeat_dE00"]).groupby("potential_V")["repeat_dE00"]
+        repeat = (pairs.dropna(subset=["cycle_variation_dE00"]).groupby("potential_V")["cycle_variation_dE00"]
                   .max().sort_index())
         if len(repeat):
             ax.fill_between(repeat.index, 0, repeat.to_numpy(), color="0.85", lw=0, zorder=0,
-                            label="between repeats (largest)")
+                            label="between cycles (largest)")
         for cycle, group in pairs.dropna(subset=["dE00"]).groupby("cycle", sort=False):
             group = group.sort_values("potential_V")
             ax.plot(group["potential_V"], group["dE00"], marker="o", ms=3,

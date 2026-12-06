@@ -195,7 +195,8 @@ def luminous_transmittance(XYZ: np.ndarray) -> np.ndarray:
     """Y / 100: the illuminant-weighted luminous transmittance (0-1).
 
     With D65 and the 2° observer (ybar = V(lambda)) this is the luminous
-    transmittance tau_v used for glazing (ISO 9050 / EN 410), here on the 5 nm grid.
+    transmittance tau_v used for glazing (ISO 9050 / EN 410), here summed on the grid of
+    the profile (5 nm or 1 nm) instead of the 10 nm table of ISO 9050.
     """
     return np.asarray(XYZ, dtype=float)[..., 1] / 100
 
@@ -228,8 +229,9 @@ def dominant_wavelength(xy: np.ndarray, white: np.ndarray,
     """(dominant wavelength in nm, excitation purity) of one chromaticity.
 
     The ray from the white point through ``xy`` is intersected with the spectral locus.
-    If it meets the purple line instead, the complementary wavelength is returned as a
-    negative number (CIE convention "λc") and purity is measured to the purple line.
+    If it meets the purple line instead, the complementary wavelength (CIE: λc) is
+    returned with a negative sign, as colour-science does, and purity is measured to the
+    purple line.
     Returns (nan, nan) for black or for colours within 1e-5 of the white point.
     Above about 700 nm the locus barely moves, so dominant wavelengths there are
     ill-conditioned.

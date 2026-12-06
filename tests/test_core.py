@@ -144,3 +144,21 @@ def test_dominant_wavelength_agrees_with_colour_science():
         assert purity == pytest.approx(float(colour.excitation_purity(xy, white, cmfs)), abs=1e-9)
         checked += 1
     assert checked > 100
+
+
+def test_tau_v_on_5nm_and_10nm_grids():
+    """ISO 9050 sums D65 x V over a 10 nm table; ColorLab sums on its own grid. For every
+    example the two differ by less than 0.001 percentage points."""
+    from colorlab.importer import read_series
+    from colorlab.synthetic import hysteresis_scan, same_at_550
+
+    wl = np.arange(380.0, 781.0, 5.0)
+    S = colour.SDS_ILLUMINANTS["D65"]
+    V = colour.MSDS_CMFS[OBSERVER]
+    weights = np.array([S[w] * V[w][1] for w in wl])
+    every_10 = wl % 10 == 0
+    for frame in (same_at_550(), hysteresis_scan(), hysteresis_scan(step_V=0.05)):
+        for T in read_series(frame).spectra.values():
+            tau_5 = np.sum(T * weights) / np.sum(weights)
+            tau_10 = np.sum((T * weights)[every_10]) / np.sum(weights[every_10])
+            assert abs(tau_5 - tau_10) * 100 < 1e-3

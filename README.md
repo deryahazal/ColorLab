@@ -48,11 +48,12 @@ measured spectrum to a statement about colour explicit and repeatable.
   luminous transmittance.
 - **Measures colour differences.** ΔE00 (CIEDE2000) between each state and a reference
   state. As a rough guide, a ΔE00 near 1 is close to the smallest difference people can
-  see; larger values mean larger visible changes.
+  see. The formula is made for small differences (up to about 5); larger values still put
+  states in order, but they do not tell you how much more different a colour looks.
 - **Keeps forward and reverse scans apart.** For every potential measured on both scans,
   it gives the colour difference between them. Potentials are matched, never
   interpolated. If you scanned the film more than once, it also tells you whether that
-  difference is larger than the difference between your repeated scans.
+  difference is larger than the difference from one cycle to the next.
 - **Checks instead of guessing.** The unit of your values must be declared, spectra that
   do not cover the visible range get no colour, and every problem is reported with its
   line number in your file.
@@ -131,7 +132,7 @@ The full rules are in [docs/data_contract.md](docs/data_contract.md).
 |---|---|
 | `coordinates.csv` | Colour values of every state |
 | `hysteresis.csv` | Forward vs reverse scan at the same potential |
-| `repeatability.csv` | Differences between repeated scans of the same film |
+| `cycle_variation.csv` | Differences from cycle to cycle on the same film |
 | `issues.csv` | Every data-quality decision, with the line in your file |
 | `settings.json` | Settings, data sources, software versions and the checksum of your file |
 | `figures/` | Publication figures, with `--figures` |
