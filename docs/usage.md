@@ -48,10 +48,10 @@ Files written with `--out`:
 - `coordinates.csv`: XYZ, xy, L\*a\*b\*, dominant wavelength, purity, luminous
   transmittance and ΔE to the reference for every state
 - `hysteresis.csv`: forward vs reverse at the same potential (when branches are known);
-  with repeated scans also the largest difference between repeats at that potential
-  (`repeat_dE00`), `ratio_to_repeat` and `exceeds_repeat`
-- `repeatability.csv`: with repeated scans of the same film, the colour differences
-  between them for every branch and potential (see below)
+  with repeated scans also the largest difference between cycles at that potential
+  (`cycle_variation_dE00`), `ratio_to_cycle_variation` and `exceeds_cycle_variation`
+- `cycle_variation.csv`: with repeated scans of the same film, the colour differences
+  between cycles for every branch and potential (see below)
 - `profile_check.csv`: with `--profile-check`
 - `issues.csv`: every data-quality decision, with the line in the input file
 - `settings.json`: illuminant, observer, grid, data sources, library versions and the
@@ -60,24 +60,26 @@ Files written with `--out`:
 
 The input file is never modified.
 
-## Repeated scans
+## Cycle-to-cycle variation
 
 A forward/reverse difference only means something if it is larger than the difference
-between two measurements of the same thing. When the same film was scanned more than once,
+between two scans of the same film. When the same film was scanned more than once,
 ColorLab measures that directly:
 
 - **Repeats** are states of the same film (same `sample_id`, `specimen_id`,
   `optical_reference` and `geometry`) on the same branch at the same potential, from a
   different `cycle` or `replicate_id`. Different specimens are never treated as repeats.
-- For each such group, ΔE00 is computed between every two repeats (`repeatability.csv`:
+- For each such group, ΔE00 is computed between every two repeats (`cycle_variation.csv`:
   `runs`, `comparisons`, `max_dE00`, `mean_dE00`).
-- Every forward/reverse pair is compared with the largest repeat difference at its
-  potential, on either branch. `exceeds_repeat` is true when the forward/reverse difference
-  is larger.
+- Every forward/reverse pair is compared with the largest cycle-to-cycle difference at its
+  potential, on either branch. `exceeds_cycle_variation` is true when the forward/reverse
+  difference is larger.
 
-With two or three cycles this is a transparent comparison, not a statistical test. Drift of
-the film between cycles counts as a repeat difference, which makes the comparison
-conservative. Without a declared branch, repeats are only used where each run has a single
+With two or three cycles this is a transparent comparison, not a statistical test. The film
+may change between cycles, so the differences combine measurement precision with drift of
+the film. That is why ColorLab calls it cycle-to-cycle variation and not repeatability,
+which in metrology (VIM 2.20) means repeated measurement of an unchanged object over a short
+time. Including drift makes the comparison conservative. Without a declared branch, repeats are only used where each run has a single
 state at that potential; otherwise forward and reverse could be mixed up.
 
 `examples/hysteresis_scan_3cycles.csv` is a synthetic series of three cycles with 0.2 %T noise.
@@ -92,7 +94,7 @@ written like the methods and results sections of a paper:
 2. **Colorimetric method**: the summation, illuminant and observer, white, CIELAB,
    CIEDE2000, chromaticity, dominant wavelength and luminous transmittance, with the
    standards they follow.
-3. **Results**: the coordinates of every state (Table 1), the figures, repeated scans,
+3. **Results**: the coordinates of every state (Table 1), the figures, cycle-to-cycle variation,
    forward vs reverse at equal potential and, with `--profile-check`, the influence of the
    wavelength range.
 4. **Data quality**: every importer decision, with the line in the input file.
@@ -122,10 +124,18 @@ workbooks are read. Details: [data_contract.md](data_contract.md).
 ## What is computed
 
 - Weighted-ordinate summation; white = perfect transmitter under the same settings.
-- CIELAB, CIEDE2000 (kL = kC = kH = 1) and ΔE\*ab.
-- xy; dominant wavelength and excitation purity (purples: negative complementary
-  wavelength); luminous transmittance Y/100, which is the τv of ISO 9050 only for D65 with
-  the 2° observer.
+- CIELAB, CIEDE2000 (kL = kC = kH = 1) and ΔE\*ab. CIEDE2000 is defined for small
+  differences (reference conditions up to 5 CIELAB units, ISO/CIE 11664-6); larger values
+  order states but are not proportional to the perceived difference.
+- xy; dominant wavelength and excitation purity. For purples the complementary wavelength
+  λc is given, with a negative sign (the colour-science convention).
+- Luminous transmittance Y/100, which is the τv of ISO 9050 only for D65 with the 2°
+  observer. ISO 9050 sums over a 10 nm table; ColorLab uses the computation grid, which
+  changes τv by less than 0.001 percentage points for the examples.
+- Measured spectra are resampled by linear interpolation. CIE 15 recommends higher-order
+  methods (Lagrange, cubic spline or Sprague) for measured data; because ColorLab never
+  interpolates across more than one grid step, the difference stays below 0.02 ΔE00 for
+  smooth spectra (tested).
 - An approximate sRGB swatch for the screen (Bradford adaptation, gamut flag).
 
 Colour is not computed when a spectrum does not cover the profile range or has a gap wider

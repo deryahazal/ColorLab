@@ -61,7 +61,7 @@ def hysteresis_scan(step_V: float = 0.2, lag_V: float = 0.2, intermediate: float
     ``cycles`` repeats the sweep on the same film, and ``noise_T`` adds Gaussian noise
     with this standard deviation (transmittance as a fraction, independent at every
     wavelength, reproducible through ``seed``) to every measured spectrum. Together they
-    give a series whose repeatability can be estimated from the cycles.
+    give a series whose cycle-to-cycle variation can be estimated.
     """
     forward = np.round(np.arange(0.0, 0.8 + 1e-9, step_V), 6)
     reverse = forward[::-1][1:]

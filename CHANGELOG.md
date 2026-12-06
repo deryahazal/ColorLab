@@ -6,11 +6,23 @@ prepared for that release.
 
 ## Unreleased
 
-- Repeatability from repeated scans: states of the same film, branch and potential from
-  another cycle or replicate are compared with each other (`repeatability.csv`). Every
-  forward/reverse pair is compared with the largest repeat difference at its potential
-  (`repeat_dE00`, `ratio_to_repeat`, `exceeds_repeat` in `hysteresis.csv`). Shown in the
-  command line output, the app, the hysteresis figure (grey area) and the report.
+- Cycle-to-cycle variation from repeated scans: states of the same film, branch and
+  potential from another cycle or replicate are compared with each other
+  (`cycle_variation.csv`). Every forward/reverse pair is compared with the largest
+  cycle-to-cycle difference at its potential (`cycle_variation_dE00`,
+  `ratio_to_cycle_variation`, `exceeds_cycle_variation` in `hysteresis.csv`). Shown in the
+  command line output, the app, the hysteresis figure (grey area) and the report. It is not
+  called repeatability, because the film may change between cycles (VIM 2.20).
+- Report and documentation: CIEDE2000 is described as a formula for small differences
+  (reference conditions up to 5 CIELAB units, ISO/CIE 11664-6); larger values are flagged as
+  an ordering, not a perceived magnitude. The README no longer says larger values mean
+  proportionally larger visible changes.
+- Report: linear interpolation is named as a simplification of the higher-order methods
+  usually recommended; the complementary wavelength of purples is called λc and its negative
+  sign is described as the colour-science convention; new references to ISO/CIE 11664-4,
+  ISO/CIE 11664-6 and the VIM, and the colour-science DOI.
+- Fix: the data contract said that missing spectral regions are shaded in the plots. They
+  are not; the sentence now describes what happens.
 - New example `hysteresis_scan_3cycles.csv`: three cycles with 0.2 %T noise.
 - Fix: forward and reverse states are paired within one specimen and replicate. Before,
   a file with several specimens or replicates could pair a forward state of one with a

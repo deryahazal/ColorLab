@@ -173,3 +173,22 @@ def test_d65_matches_the_official_cie_1nm_table(official_d65, monkeypatch):
         monkeypatch.undo()
         core.clear_caches()
         assert np.abs(lab_ours - lab_cie).max() < 1e-4  # measured: 2.3e-5
+
+
+def test_linear_and_sprague_interpolation_agree():
+    """CIE 15 recommends higher-order interpolation (e.g. Sprague) for measured data;
+    ColorLab interpolates linearly but never across more than one grid step. Even across a
+    5 nm step (5 nm data to the 1 nm grid) the two differ by less than 0.02 ΔE00 here."""
+    s = Settings(profile=FULL)
+    series = read_series(hysteresis_scan(wavelengths=GRID_1NM, uv_edge_nm=370), FULL)
+    coarse = np.arange(360.0, 831.0, 5.0)
+    shape = colour.SpectralShape(360, 830, 1)
+    worst = 0.0
+    for T in series.spectra.values():
+        T5 = np.interp(coarse, GRID_1NM, T)
+        linear = np.interp(GRID_1NM, coarse, T5)
+        sprague = colour.SpectralDistribution(T5, coarse).copy().interpolate(
+            shape, interpolator=colour.SpragueInterpolator).values
+        lab = [XYZ_to_Lab(spectra_to_XYZ(x, s), s) for x in (linear, sprague)]
+        worst = max(worst, float(colour.delta_E(*lab, method="CIE 2000")))
+    assert worst < 0.02
