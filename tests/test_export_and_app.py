@@ -48,7 +48,7 @@ def test_cli_analyze(tmp_path, capsys):
 def test_committed_examples_are_current(tmp_path):
     write_examples(tmp_path)
     generated = list(tmp_path.rglob("*.csv"))
-    assert len(generated) == 6
+    assert len(generated) == 7
     for path in generated:
         name = path.relative_to(tmp_path).as_posix()
         committed = ROOT / "examples" / name
@@ -64,6 +64,19 @@ def test_streamlit_app_runs():
     app.run()
     assert not app.exception
     assert app.title[0].value == "ColorLab"
+    assert app.sidebar.selectbox[0].value == "hysteresis_scan.csv"
+    assert any("Whether this exceeds" in m.value for m in app.markdown)
+
+
+def test_streamlit_app_shows_repeats():
+    testing = pytest.importorskip("streamlit.testing.v1")
+    pytest.importorskip("plotly")
+    app = testing.AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=60)
+    app.run()
+    app.sidebar.selectbox[0].select("hysteresis_scan_3cycles.csv").run()
+    assert not app.exception
+    assert any("In 12 of 12 pairs" in m.value for m in app.markdown)
+    assert any(e.label.startswith("Repeated scans: 9 potentials") for e in app.expander)
 
 
 def test_readme_animation_script_runs(tmp_path):

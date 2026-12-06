@@ -27,6 +27,7 @@ profile, move through the measured states, compare two states, and download
 ```
 python -m colorlab analyze examples/hysteresis_scan.csv --compare c1_f03 c1_r07 --out results --figures svg,png --report
 python -m colorlab analyze examples/hysteresis_scan_360-830nm_1nm.csv --profile full --observer 10 --profile-check
+python -m colorlab analyze examples/hysteresis_scan_3cycles.csv --out results --report
 ```
 
 | Option | Meaning |
@@ -37,7 +38,7 @@ python -m colorlab analyze examples/hysteresis_scan_360-830nm_1nm.csv --profile 
 | `--profile-check` | ΔE00 between the full and visible profile, state by state |
 | `--reference STATE` | reference state for ΔE (default: first computed state) |
 | `--compare A B` | difference between two states |
-| `--tolerance-V` | potential tolerance for forward/reverse pairing (default 0.001) |
+| `--tolerance-V` | potential tolerance for forward/reverse pairing and for repeats (default 0.001) |
 | `--out DIR` | write the result files below |
 | `--figures svg,pdf,png` | also write figures to `DIR/figures` |
 | `--report` | also write `DIR/report.html`, a single-file report (see below) |
@@ -46,7 +47,11 @@ Files written with `--out`:
 
 - `coordinates.csv`: XYZ, xy, L\*a\*b\*, dominant wavelength, purity, luminous
   transmittance and ΔE to the reference for every state
-- `hysteresis.csv`: forward vs reverse at the same potential (when branches are known)
+- `hysteresis.csv`: forward vs reverse at the same potential (when branches are known);
+  with repeated scans also the largest difference between repeats at that potential
+  (`repeat_dE00`), `ratio_to_repeat` and `exceeds_repeat`
+- `repeatability.csv`: with repeated scans of the same film, the colour differences
+  between them for every branch and potential (see below)
 - `profile_check.csv`: with `--profile-check`
 - `issues.csv`: every data-quality decision, with the line in the input file
 - `settings.json`: illuminant, observer, grid, data sources, library versions and the
@@ -54,6 +59,28 @@ Files written with `--out`:
 - `report.html`: with `--report`
 
 The input file is never modified.
+
+## Repeated scans
+
+A forward/reverse difference only means something if it is larger than the difference
+between two measurements of the same thing. When the same film was scanned more than once,
+ColorLab measures that directly:
+
+- **Repeats** are states of the same film (same `sample_id`, `specimen_id`,
+  `optical_reference` and `geometry`) on the same branch at the same potential, from a
+  different `cycle` or `replicate_id`. Different specimens are never treated as repeats.
+- For each such group, ΔE00 is computed between every two repeats (`repeatability.csv`:
+  `runs`, `comparisons`, `max_dE00`, `mean_dE00`).
+- Every forward/reverse pair is compared with the largest repeat difference at its
+  potential, on either branch. `exceeds_repeat` is true when the forward/reverse difference
+  is larger.
+
+With two or three cycles this is a transparent comparison, not a statistical test. Drift of
+the film between cycles counts as a repeat difference, which makes the comparison
+conservative. Without a declared branch, repeats are only used where each run has a single
+state at that potential; otherwise forward and reverse could be mixed up.
+
+`examples/hysteresis_scan_3cycles.csv` is a synthetic series of three cycles with 0.2 %T noise.
 
 ## HTML report
 
@@ -65,8 +92,9 @@ written like the methods and results sections of a paper:
 2. **Colorimetric method**: the summation, illuminant and observer, white, CIELAB,
    CIEDE2000, chromaticity, dominant wavelength and luminous transmittance, with the
    standards they follow.
-3. **Results**: the coordinates of every state (Table 1), the figures, forward vs reverse
-   at equal potential and, with `--profile-check`, the influence of the wavelength range.
+3. **Results**: the coordinates of every state (Table 1), the figures, repeated scans,
+   forward vs reverse at equal potential and, with `--profile-check`, the influence of the
+   wavelength range.
 4. **Data quality**: every importer decision, with the line in the input file.
 5. **Reproducibility**: settings, software versions and the full `settings.json`.
 6. **Limitations** and **References**.

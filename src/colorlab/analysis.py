@@ -7,7 +7,7 @@ import pandas as pd
 
 from .core import (FULL, VISIBLE, Settings, XYZ_to_Lab, chromaticity, delta_E, display_colours,
                    dominant_wavelength, luminous_transmittance, spectra_to_XYZ, white_xy)
-from .importer import Series, spectra_on
+from .importer import UNREPORTED, Series, spectra_on
 
 # States are only compared when these describe the same physical measurement.
 COMPARABILITY = ("optical_reference", "geometry")
@@ -115,22 +115,110 @@ def _plain(value):
     return value
 
 
+# One film measured in one way: states that differ only in cycle or replicate_id are
+# repeated measurements of the same thing.
+FILM = ("sample_id", "specimen_id", "optical_reference", "geometry")
+# One scan of one film: forward and reverse states are paired within a run.
+RUN = ("sample_id", "specimen_id", "replicate_id", "cycle")
+
+REPEATABILITY_COLUMNS = ["sample_id", "specimen_id", "branch", "potential_V", "runs", "states",
+                         "comparisons", "max_dE00", "mean_dE00", "note"]
+
+
+def _clusters(values: np.ndarray, tolerance: float) -> list[np.ndarray]:
+    """Indices of ``values`` grouped so that each group lies within ``tolerance`` of its
+    smallest value."""
+    order = np.argsort(values, kind="stable")
+    groups, start = [], 0
+    for k in range(1, len(order) + 1):
+        if k == len(order) or values[order[k]] - values[order[start]] > tolerance:
+            groups.append(order[start:k])
+            start = k
+    return groups
+
+
+def repeatability(results: pd.DataFrame, tolerance_V: float = 1e-3) -> pd.DataFrame:
+    """Colour differences between repeated measurements of the same state.
+
+    States are repeats when they belong to the same film (sample, specimen, optical
+    reference and geometry), the same branch and the same potential (within
+    ``tolerance_V``), but to different runs: another cycle or another replicate_id.
+    One row per such group with at least two runs: ``max_dE00`` and ``mean_dE00`` over all
+    pairs of states from different runs. Different specimens are never compared here
+    (that would be reproducibility, not repeatability). Without a declared branch, a
+    group in which one run holds several states is left out, because its forward and
+    reverse states cannot be told apart.
+    """
+    usable = results[(results["status"] == "ok") & results["potential_V"].notna()]
+    rows = []
+    for key, group in usable.groupby([*FILM, "branch"], sort=False):
+        film, branch = key[:-1], key[-1]
+        potentials = group["potential_V"].to_numpy(float)
+        for members in _clusters(potentials, tolerance_V):
+            states = group.iloc[members].sort_values("sequence")
+            runs = list(zip(states["replicate_id"], states["cycle"]))
+            if len(set(runs)) < 2:
+                continue
+            row = {"sample_id": film[0], "specimen_id": film[1], "branch": branch,
+                   "potential_V": float(states["potential_V"].iloc[0]),
+                   "runs": len(set(runs)), "states": ";".join(states["state_id"]),
+                   "comparisons": 0, "max_dE00": np.nan, "mean_dE00": np.nan, "note": ""}
+            if branch == UNREPORTED and len(set(runs)) < len(runs):
+                row["note"] = ("no branch given and one run has several states at this "
+                               "potential: forward and reverse cannot be told apart")
+                rows.append(row)
+                continue
+            lab = states[["L*", "a*", "b*"]].to_numpy(float)
+            i, j = np.triu_indices(len(states), k=1)
+            different = np.array([runs[a] != runs[b] for a, b in zip(i, j)], dtype=bool)
+            de = np.atleast_1d(delta_E(lab[i[different]], lab[j[different]], "dE00"))
+            row.update(comparisons=int(de.size), max_dE00=float(de.max()),
+                       mean_dE00=float(de.mean()))
+            rows.append(row)
+    out = pd.DataFrame(rows, columns=REPEATABILITY_COLUMNS)
+    return out.sort_values(["sample_id", "specimen_id", "potential_V", "branch"],
+                           kind="stable").reset_index(drop=True)
+
+
+def repeatability_summary(repeat: pd.DataFrame) -> dict | None:
+    """How large repeat differences are over the whole series, or None without repeats."""
+    valid = repeat.dropna(subset=["max_dE00"])
+    if valid.empty:
+        return None
+    worst = valid.loc[valid["max_dE00"].idxmax()]
+    return {"groups": int(len(valid)), "comparisons": int(valid["comparisons"].sum()),
+            "max_runs": int(valid["runs"].max()), "min_runs": int(valid["runs"].min()),
+            "max_dE00": float(worst["max_dE00"]),
+            "at_potential_V": float(worst["potential_V"]), "branch": worst["branch"],
+            "median_dE00": float(valid["mean_dE00"].median())}
+
+
 HYSTERESIS_COLUMNS = ["cycle", "potential_V", "forward_state", "reverse_state",
                       "forward_sequence", "reverse_sequence", "dE00", "dEab", "dL*", "da*",
-                      "db*", "d_luminous_T", "note"]
+                      "db*", "d_luminous_T", "repeat_dE00", "repeat_runs", "ratio_to_repeat",
+                      "exceeds_repeat", "note"]
 
 
 def hysteresis_pairs(results: pd.DataFrame, tolerance_V: float = 1e-3) -> pd.DataFrame:
-    """Forward and reverse states measured at the same potential within one cycle.
+    """Forward and reverse states measured at the same potential within one run.
 
-    Potentials are matched within ``tolerance_V``; nothing is interpolated, so a potential
-    measured on only one branch (e.g. the turning point) has no pair. Differences are
-    reverse minus forward. Needs 'branch' to be 'forward'/'reverse' (declared in the file
-    or derived with ``infer_branches``).
+    A run is one cycle of one replicate of one specimen. Potentials are matched within
+    ``tolerance_V``; nothing is interpolated, so a potential measured on only one branch
+    (e.g. the turning point) has no pair. Differences are reverse minus forward. Needs
+    'branch' to be 'forward'/'reverse' (declared in the file or derived with
+    ``infer_branches``).
+
+    When the film was scanned more than once (see :func:`repeatability`), every pair also
+    gets ``repeat_dE00``: the largest ΔE00 between repeats of the same branch at this
+    potential, forward or reverse. ``exceeds_repeat`` says whether the forward/reverse
+    difference is larger than that, and ``ratio_to_repeat`` by how much. With no repeats
+    at this potential these columns stay empty.
     """
     rows = []
     usable = results[(results["status"] == "ok") & results["potential_V"].notna()]
-    for cycle, group in usable.groupby("cycle", sort=False):
+    repeat = repeatability(results, tolerance_V).dropna(subset=["max_dE00"])
+    for run, group in usable.groupby(list(RUN), sort=False):
+        cycle = run[-1]
         group = group.sort_values("sequence")
         forward = group[group["branch"] == "forward"]
         reverse = group[group["branch"] == "reverse"]
@@ -150,19 +238,32 @@ def hysteresis_pairs(results: pd.DataFrame, tolerance_V: float = 1e-3) -> pd.Dat
                                                  "d_luminous_T")})
             except ValueError as error:
                 row["note"] = str(error)
+            here = repeat[(repeat["sample_id"] == f["sample_id"])
+                          & (repeat["specimen_id"] == f["specimen_id"])
+                          & (np.abs(repeat["potential_V"] - f["potential_V"]) <= tolerance_V)]
+            if len(here) and "dE00" in row:
+                limit = float(here["max_dE00"].max())
+                row.update(repeat_dE00=limit, repeat_runs=int(here["runs"].min()),
+                           ratio_to_repeat=row["dE00"] / limit if limit > 0 else np.inf,
+                           exceeds_repeat=bool(row["dE00"] > limit))
             rows.append(row)
     return pd.DataFrame(rows, columns=HYSTERESIS_COLUMNS)
 
 
 def hysteresis_summary(pairs: pd.DataFrame) -> dict | None:
-    """Largest and mean forward/reverse difference, or None without pairs."""
+    """Largest and mean forward/reverse difference, or None without pairs.
+
+    ``judged`` counts the pairs with a repeat difference at their potential and
+    ``exceeding`` those whose forward/reverse difference is larger than it."""
     valid = pairs.dropna(subset=["dE00"])
     if valid.empty:
         return None
     worst = valid.loc[valid["dE00"].idxmax()]
+    judged = valid.dropna(subset=["repeat_dE00"])
     return {"pairs": int(len(valid)), "max_dE00": float(worst["dE00"]),
             "at_potential_V": float(worst["potential_V"]), "cycle": worst["cycle"],
-            "mean_dE00": float(valid["dE00"].mean())}
+            "mean_dE00": float(valid["dE00"].mean()), "judged": int(len(judged)),
+            "exceeding": int(judged["exceeds_repeat"].astype(bool).sum())}
 
 
 PROFILE_CHECK_COLUMNS = ["state_id", "sequence", "L*_full", "a*_full", "b*_full",

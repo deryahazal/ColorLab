@@ -14,10 +14,10 @@ even when the potential repeats (forward and reverse scan) or the time axis rest
 | `unit` | yes | `percent` or `fraction` for transmittance; `decadic` for absorbance (A = −log10(I/I0)). Never inferred. |
 | `potential_V` / `time_s` | at least one | Experiment axis. |
 | `potential_reference` | no | e.g. `Ag/AgCl`, or `cell voltage`. |
-| `cycle`, `branch` | no | e.g. `1`, `forward` / `reverse`. Stored as `unreported` when absent. |
+| `cycle`, `branch` | no | e.g. `1`, `forward` / `reverse`. Stored as `unreported` when absent. Forward and reverse states are paired within one cycle; several cycles of one film are used as repeats. |
 | `optical_reference` | no | `air` = absolute. Anything else (`bare ITO`, `empty cell`, …) marks the result as relative. |
 | `geometry` | no | e.g. `direct`, `total`. |
-| `sample_id`, `specimen_id`, `replicate_id` | no | Identify samples and repeats. |
+| `sample_id`, `specimen_id`, `replicate_id` | no | Identify samples and repeats. States of different specimens are never paired or compared as repeats; another `replicate_id` of the same specimen is a repeat. |
 
 State-level columns must have one value per state; contradictions are errors.
 

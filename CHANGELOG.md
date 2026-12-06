@@ -4,6 +4,18 @@ The tool was developed intermittently over an extended period before its first
 public release; the public history of this repository begins with the code
 prepared for that release.
 
+## Unreleased
+
+- Repeatability from repeated scans: states of the same film, branch and potential from
+  another cycle or replicate are compared with each other (`repeatability.csv`). Every
+  forward/reverse pair is compared with the largest repeat difference at its potential
+  (`repeat_dE00`, `ratio_to_repeat`, `exceeds_repeat` in `hysteresis.csv`). Shown in the
+  command line output, the app, the hysteresis figure (grey area) and the report.
+- New example `hysteresis_scan_3cycles.csv`: three cycles with 0.2 %T noise.
+- Fix: forward and reverse states are paired within one specimen and replicate. Before,
+  a file with several specimens or replicates could pair a forward state of one with a
+  reverse state of another when their cycle numbers matched.
+
 ## 0.1.3 (2026-12-01)
 
 - README: a short Context section on the research that led to the tool.

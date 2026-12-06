@@ -51,7 +51,8 @@ measured spectrum to a statement about colour explicit and repeatable.
   see; larger values mean larger visible changes.
 - **Keeps forward and reverse scans apart.** For every potential measured on both scans,
   it gives the colour difference between them. Potentials are matched, never
-  interpolated.
+  interpolated. If you scanned the film more than once, it also tells you whether that
+  difference is larger than the difference between your repeated scans.
 - **Checks instead of guessing.** The unit of your values must be declared, spectra that
   do not cover the visible range get no colour, and every problem is reported with its
   line number in your file.
@@ -130,6 +131,7 @@ The full rules are in [docs/data_contract.md](docs/data_contract.md).
 |---|---|
 | `coordinates.csv` | Colour values of every state |
 | `hysteresis.csv` | Forward vs reverse scan at the same potential |
+| `repeatability.csv` | Differences between repeated scans of the same film |
 | `issues.csv` | Every data-quality decision, with the line in your file |
 | `settings.json` | Settings, data sources, software versions and the checksum of your file |
 | `figures/` | Publication figures, with `--figures` |
