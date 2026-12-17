@@ -304,3 +304,134 @@ def profile_check(series: Series, settings: Settings = Settings()) -> pd.DataFra
     order = series.states.set_index("state_id")["sequence"]
     out["sequence"] = out["state_id"].map(order)
     return out.sort_values("sequence", kind="stable").reset_index(drop=True)
+
+
+# Single-wavelength optical contrast next to the colour difference. Electrochromic switching
+# is usually reported as the transmittance change at one wavelength; these functions show
+# where that number and the colour of the film tell different stories.
+
+VISIBLE_RANGE_NM = (380.0, 780.0)
+SINGLE_WAVELENGTH_COLUMNS = ["state_id", "sequence", "potential_V", "time_s", "cycle", "branch",
+                             "wavelength_nm", "T_percent", "dT_percent", "dA", "dE00", "note"]
+SAME_T_COLUMNS = ["state_a", "state_b", "T_a_percent", "T_b_percent", "dE00"]
+
+
+def contrast_wavelength(series: Series, results: pd.DataFrame) -> float | None:
+    """Grid wavelength within 380-780 nm where the transmittance of a state differs most
+    from the reference state, or None when no compared state differs from it."""
+    compared = results[results["dE00"].notna()]
+    if len(compared) < 2:
+        return None
+    wl = series.profile.wavelengths
+    keep = (wl >= VISIBLE_RANGE_NM[0]) & (wl <= VISIBLE_RANGE_NM[1])
+    ref = series.spectra[results["reference_state"].iloc[0]][keep]
+    T = np.stack([series.spectra[s][keep] for s in compared["state_id"]])
+    change = np.abs(T - ref).max(axis=0)
+    if not change.max() > 0:
+        return None
+    return float(wl[keep][int(np.argmax(change))])
+
+
+def _measured_T(measured: pd.DataFrame, wavelength_nm: float) -> tuple[float, str]:
+    """Measured transmittance at one wavelength; linear between the two neighbouring points
+    when that wavelength itself was not measured. Never extrapolated."""
+    m = measured.sort_values("wavelength_nm")
+    wl, T = m["wavelength_nm"].to_numpy(float), m["T"].to_numpy(float)
+    if wavelength_nm < wl[0] or wavelength_nm > wl[-1]:
+        return np.nan, f"{wavelength_nm:g} nm is outside the measured range"
+    exact = np.isclose(wl, wavelength_nm, rtol=0, atol=1e-9)
+    if exact.any():
+        return float(T[exact][0]), ""
+    i = int(np.searchsorted(wl, wavelength_nm))
+    return (float(np.interp(wavelength_nm, wl, T)),
+            f"interpolated between {wl[i - 1]:g} and {wl[i]:g} nm")
+
+
+def single_wavelength(series: Series, results: pd.DataFrame,
+                      wavelength_nm: float | None = None) -> pd.DataFrame:
+    """Transmittance at one wavelength for every state compared with the reference.
+
+    ``wavelength_nm`` defaults to :func:`contrast_wavelength`. T comes from the measured
+    spectrum, not the resampled grid. dT_percent is the change from the reference state in
+    percentage points, dA = A - A_ref = -log10(T / T_ref) the change in decadic absorbance,
+    and dE00 the colour difference from the same reference.
+    """
+    if wavelength_nm is None:
+        wavelength_nm = contrast_wavelength(series, results)
+    compared = results[results["dE00"].notna()]
+    if wavelength_nm is None or compared.empty:
+        return pd.DataFrame(columns=SINGLE_WAVELENGTH_COLUMNS)
+    rows = []
+    for _, r in compared.iterrows():
+        T, note = _measured_T(series.measured[r["state_id"]], wavelength_nm)
+        rows.append({**{c: r[c] for c in ("state_id", "sequence", "potential_V", "time_s",
+                                          "cycle", "branch", "dE00")},
+                     "wavelength_nm": float(wavelength_nm), "T": T, "note": note})
+    out = pd.DataFrame(rows)
+    ref_T = out.loc[out["state_id"] == results["reference_state"].iloc[0], "T"].iloc[0]
+    out["T_percent"] = 100 * out["T"]
+    out["dT_percent"] = 100 * (out["T"] - ref_T)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = out["T"].to_numpy(float) / ref_T
+        out["dA"] = np.where(ratio > 0, -np.log10(np.where(ratio > 0, ratio, 1)), np.nan) + 0.0
+    return out[SINGLE_WAVELENGTH_COLUMNS].reset_index(drop=True)
+
+
+def same_transmittance_pairs(table: pd.DataFrame, results: pd.DataFrame,
+                             same_T_percent: float = 1.0) -> pd.DataFrame:
+    """Pairs of states whose transmittance at the wavelength differs by at most
+    ``same_T_percent`` percentage points, with the colour difference between them,
+    largest first."""
+    valid = table.dropna(subset=["T_percent"])
+    if len(valid) < 2:
+        return pd.DataFrame(columns=SAME_T_COLUMNS)
+    T = valid["T_percent"].to_numpy(float)
+    i, j = np.triu_indices(len(valid), 1)
+    close = np.abs(T[i] - T[j]) <= same_T_percent
+    i, j = i[close], j[close]
+    if not i.size:
+        return pd.DataFrame(columns=SAME_T_COLUMNS)
+    lab = (results.set_index("state_id").loc[valid["state_id"], ["L*", "a*", "b*"]]
+           .to_numpy(float))
+    ids = valid["state_id"].to_numpy()
+    out = pd.DataFrame({"state_a": ids[i], "state_b": ids[j], "T_a_percent": T[i],
+                        "T_b_percent": T[j],
+                        "dE00": np.atleast_1d(delta_E(lab[i], lab[j], "dE00"))})
+    return out.sort_values("dE00", ascending=False, kind="stable").reset_index(drop=True)
+
+
+def single_wavelength_summary(table: pd.DataFrame, results: pd.DataFrame,
+                              same_T_percent: float = 1.0) -> dict | None:
+    """What the single wavelength misses, or None without two compared states.
+
+    ``same_T_*`` describe the pairs of states with the same transmittance (within
+    ``same_T_percent``) and the largest colour difference among them. ``ordered_differently``
+    counts the pairs of states whose order by the size of the transmittance change from the
+    reference, |dT|, is opposite to their order by dE00; pairs whose |dT| differ by no more
+    than ``same_T_percent`` are not counted, and ``order_pairs`` is the number compared.
+    """
+    valid = table.dropna(subset=["T_percent"])
+    if len(valid) < 2:
+        return None
+    same = same_transmittance_pairs(table, results, same_T_percent)
+    size, de = valid["dT_percent"].abs().to_numpy(float), valid["dE00"].to_numpy(float)
+    i, j = np.triu_indices(len(valid), 1)
+    ordered = np.abs(size[i] - size[j]) > same_T_percent
+    opposite = ordered & ((size[i] - size[j]) * (de[i] - de[j]) < 0)
+    by_dT = valid.loc[valid["dT_percent"].abs().idxmax()]
+    by_dE = valid.loc[valid["dE00"].idxmax()]
+    summary = {
+        "wavelength_nm": float(valid["wavelength_nm"].iloc[0]), "states": int(len(valid)),
+        "same_T_percent": float(same_T_percent),
+        "max_abs_dT_percent": float(abs(by_dT["dT_percent"])), "max_dT_state": by_dT["state_id"],
+        "dE00_at_max_dT": float(by_dT["dE00"]),
+        "max_dE00": float(by_dE["dE00"]), "max_dE00_state": by_dE["state_id"],
+        "dT_at_max_dE00": float(by_dE["dT_percent"]),
+        "same_T_pairs": int(len(same)), "order_pairs": int(ordered.sum()),
+        "ordered_differently": int(opposite.sum()),
+    }
+    if len(same):
+        top = same.iloc[0]
+        summary.update({"same_T_max_dE00": float(top["dE00"]), "same_T_state_a": top["state_a"],
+                        "same_T_state_b": top["state_b"]})
+    return summary

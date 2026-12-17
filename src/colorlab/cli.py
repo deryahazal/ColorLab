@@ -7,8 +7,9 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from .analysis import (compare, compute, hysteresis_pairs, hysteresis_summary, profile_check,
-                       cycle_variation, cycle_variation_summary)
+from .analysis import (compare, compute, cycle_variation, cycle_variation_summary,
+                       hysteresis_pairs, hysteresis_summary, profile_check, single_wavelength,
+                       single_wavelength_summary)
 from .core import ILLUMINANTS, OBSERVERS, PROFILES, Settings
 from .export import settings_record, write_outputs
 from .importer import AXIS_COLUMNS, VALUE_COLUMNS, DataContractError
@@ -48,6 +49,23 @@ def _sheet(value):
     return int(value) if str(value).isdigit() else value
 
 
+def _print_single_wavelength(s: dict, given: bool) -> None:
+    how = "given" if given else "largest transmittance change from the reference"
+    print()
+    print(f"single wavelength vs colour at {s['wavelength_nm']:g} nm ({how}):")
+    print(f"largest |dT| = {s['max_abs_dT_percent']:.1f} %T ({s['max_dT_state']}, "
+          f"dE00 = {s['dE00_at_max_dT']:.2f}); largest dE00 = {s['max_dE00']:.2f} "
+          f"({s['max_dE00_state']}, dT = {s['dT_at_max_dE00']:+.1f} %T)")
+    if s["same_T_pairs"]:
+        print(f"{s['same_T_pairs']} pairs of states have the same T within {s['same_T_percent']:g} "
+              f"%T but differ in colour by up to dE00 = {s['same_T_max_dE00']:.2f} "
+              f"({s['same_T_state_a']} vs {s['same_T_state_b']})")
+    else:
+        print(f"no two states have the same T within {s['same_T_percent']:g} %T")
+    print(f"{s['ordered_differently']} of {s['order_pairs']} pairs of states are ordered "
+          "differently by |dT| and by dE00")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="colorlab", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -75,6 +93,13 @@ def main(argv: list[str] | None = None) -> int:
                         "data-quality notes and figures (figures need matplotlib)")
     a.add_argument("--tolerance-V", type=float, default=1e-3,
                    help="potential tolerance for pairing forward and reverse states")
+    a.add_argument("--wavelength", type=float, metavar="NM",
+                   help="wavelength for the single-wavelength contrast, e.g. the absorption "
+                        "maximum of the film (default: where the transmittance changes most "
+                        "from the reference within 380-780 nm)")
+    a.add_argument("--same-t", type=float, default=1.0, metavar="PERCENT",
+                   help="states whose transmittance at that wavelength differs by at most this "
+                        "many percentage points count as having the same transmittance")
 
     c = sub.add_parser("convert", help="convert a wide table to the long data-contract CSV")
     _add_input_options(c)
@@ -139,6 +164,13 @@ def main(argv: list[str] | None = None) -> int:
                   "largest difference between repeats at their potential")
         else:
             print("cycle-to-cycle variation not assessed: the film was scanned only once")
+    contrast = single_wavelength(series, results, args.wavelength)
+    contrast_summary = single_wavelength_summary(contrast, results, args.same_t)
+    if contrast_summary:
+        _print_single_wavelength(contrast_summary, given=args.wavelength is not None)
+    elif args.wavelength is not None:
+        print(f"\nsingle wavelength: no transmittance at {args.wavelength:g} nm for two or more "
+              "compared states")
     check = profile_check(series, settings) if args.profile_check else None
     if check is not None:
         print()
@@ -168,6 +200,10 @@ def main(argv: list[str] | None = None) -> int:
             path = Path(args.out) / "hysteresis.csv"
             pairs.to_csv(path, index=False, float_format="%.6f")
             print(f"wrote {path}")
+        if not contrast.empty:
+            path = Path(args.out) / "single_wavelength.csv"
+            contrast.to_csv(path, index=False, float_format="%.6f")
+            print(f"wrote {path}")
         if not repeat.empty:
             path = Path(args.out) / "cycle_variation.csv"
             repeat.to_csv(path, index=False, float_format="%.6f")
@@ -176,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
             from .figures import write_all
             formats = tuple(f.strip().lower() for f in args.figures.split(",") if f.strip())
             for path in write_all(Path(args.out) / "figures", series, results, settings, pairs,
-                                  formats):
+                                  formats, contrast=contrast):
                 print(f"wrote {path}")
         if args.report:
             from .report import write_report
@@ -184,6 +220,8 @@ def main(argv: list[str] | None = None) -> int:
                                      import_options=asdict(options) if options else None)
             path = write_report(Path(args.out) / "report.html", series, settings, results,
                                 record=record, pairs=pairs, check=check, repeat=repeat,
+                                contrast=contrast, same_T_percent=args.same_t,
+                                wavelength_given=args.wavelength is not None,
                                 tolerance_V=args.tolerance_V)
             print(f"wrote {path}")
     return 0
