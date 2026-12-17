@@ -23,7 +23,8 @@ import numpy as np
 import pandas as pd
 
 from . import __version__
-from .analysis import hysteresis_summary, cycle_variation_summary
+from .analysis import (cycle_variation_summary, hysteresis_summary, same_transmittance_pairs,
+                       single_wavelength_summary)
 from .core import ILLUMINANT_SOURCES, OBSERVER_10, Settings
 from .importer import UNREPORTED, Series
 
@@ -150,11 +151,12 @@ def _table(headers: list[str], rows: list[list[str]], caption: str,
 
 
 def _figures(series: Series, results: pd.DataFrame, settings: Settings,
-             pairs: pd.DataFrame | None) -> dict[str, str] | None:
+             pairs: pd.DataFrame | None,
+             contrast: pd.DataFrame | None = None) -> dict[str, str] | None:
     """{name: data URI} for every applicable figure, or None without matplotlib."""
     try:
         from .figures import build_all, render
-        figures = build_all(series, results, settings, pairs)
+        figures = build_all(series, results, settings, pairs, contrast)
     except ImportError:
         return None
     return {name: "data:image/svg+xml;base64," + base64.b64encode(render(fig, "svg")).decode("ascii")
@@ -318,8 +320,29 @@ def _repeat_method(tolerance_V: float) -> str:
         "statistical test.</p>")
 
 
+def _single_wavelength_method(summary: dict, given: bool) -> str:
+    choice = ("chosen for this analysis" if given else
+              "the point of the computation grid within 380-780 nm at which the transmittance "
+              "of a state differed most from that of the reference state")
+    return (
+        "<p>For comparison with the way electrochromic switching is usually reported, the "
+        "optical contrast was also evaluated at a single wavelength, "
+        f"<i>λ</i> = {_g(summary['wavelength_nm'])} nm, {choice}. The transmittance at "
+        "<i>λ</i> was taken from the measured spectrum, by linear interpolation between the two "
+        "neighbouring points where <i>λ</i> itself was not measured. Its change from the "
+        "reference state is given in percentage points, Δ<i>T</i>, and as the change in "
+        "decadic absorbance, Δ<i>A</i> = −log<sub>10</sub>(<i>T</i>/<i>T</i><sub>ref</sub>). "
+        "Two states were taken to have the same transmittance at <i>λ</i> when their values "
+        f"differed by at most {_g(summary['same_T_percent'])} percentage point"
+        f"{'s' if summary['same_T_percent'] != 1 else ''}; the colour difference between such "
+        "states is what the single wavelength does not show. States were also compared in "
+        "pairs by the size of their change from the reference, once by |Δ<i>T</i>| and once by "
+        "Δ<i>E</i><sub>00</sub>; pairs whose |Δ<i>T</i>| differed by no more than the same "
+        "threshold were left out of this comparison. The comparison is descriptive.</p>")
+
+
 def _summary(results: pd.DataFrame, settings: Settings, pairs: pd.DataFrame | None,
-             series: Series) -> str:
+             series: Series, contrast_summary: dict | None = None) -> str:
     ok = results[results["status"] == "ok"]
     n_total, n_ok = len(results), len(ok)
     if not n_ok:
@@ -353,6 +376,11 @@ def _summary(results: pd.DataFrame, settings: Settings, pairs: pd.DataFrame | No
             text += (f"In {summary['exceeding']} of these {summary['judged']} pairs the "
                      "difference exceeds the largest difference between repeated scans at the "
                      "same potential. ")
+    if contrast_summary and contrast_summary["same_T_pairs"]:
+        text += (f"States with the same transmittance at {_g(contrast_summary['wavelength_nm'])} "
+                 f"nm (within {_g(contrast_summary['same_T_percent'])} percentage point"
+                 f"{'s' if contrast_summary['same_T_percent'] != 1 else ''}) differ in colour by "
+                 f"up to Δ<i>E</i><sub>00</sub> = {_num(contrast_summary['same_T_max_dE00'])}. ")
     errors = n_total - n_ok
     warnings = sum(1 for i in series.issues if i.level == "warning")
     if errors or warnings:
@@ -506,6 +534,62 @@ def _repeat_part(repeat: pd.DataFrame, counter: _Counter) -> str:
     return text + table
 
 
+def _single_wavelength_part(contrast: pd.DataFrame, results: pd.DataFrame, summary: dict,
+                            counter: _Counter, figure_uri: str | None) -> str:
+    wl, same = _g(summary["wavelength_nm"]), _g(summary["same_T_percent"])
+    points = f"percentage point{'s' if summary['same_T_percent'] != 1 else ''}"
+    text = (f"<p>At {wl} nm the transmittance changed from that of the reference state by up "
+            f"to |Δ<i>T</i>| = {_num(summary['max_abs_dT_percent'], 1)} percentage points (state "
+            f"{_e(summary['max_dT_state'])}, Δ<i>E</i><sub>00</sub> = "
+            f"{_num(summary['dE00_at_max_dT'])}), whereas the largest colour difference, "
+            f"Δ<i>E</i><sub>00</sub> = {_num(summary['max_dE00'])} (state "
+            f"{_e(summary['max_dE00_state'])}), came with Δ<i>T</i> = "
+            f"{_minus(_signed(summary['dT_at_max_dE00'], 1))} percentage points. ")
+    if summary["same_T_pairs"]:
+        text += (f"{summary['same_T_pairs']} pair{'s' if summary['same_T_pairs'] != 1 else ''} "
+                 f"of states had the same transmittance at {wl} nm within {same} {points}; their "
+                 f"colours differed by up to Δ<i>E</i><sub>00</sub> = "
+                 f"{_num(summary['same_T_max_dE00'])} (states {_e(summary['same_T_state_a'])} "
+                 f"and {_e(summary['same_T_state_b'])}). ")
+    else:
+        text += f"No two states had the same transmittance at {wl} nm within {same} {points}. "
+    if summary["order_pairs"]:
+        text += (f"Of the {summary['order_pairs']} pairs of states whose |Δ<i>T</i>| differed by "
+                 f"more than {same} {points}, {summary['ordered_differently']} were ordered "
+                 "differently by |Δ<i>T</i>| and by Δ<i>E</i><sub>00</sub>.")
+    text += "</p>"
+    html_parts = [text]
+    same_pairs = same_transmittance_pairs(contrast, results, summary["same_T_percent"])
+    if len(same_pairs):
+        shown = same_pairs.head(10)
+        rows = [[_e(r["state_a"]), _num(r["T_a_percent"], 1), _e(r["state_b"]),
+                 _num(r["T_b_percent"], 1), _num(r["dE00"])] for _, r in shown.iterrows()]
+        more = (f" The {len(shown)} pairs with the largest colour difference of "
+                f"{len(same_pairs)} are shown." if len(same_pairs) > len(shown) else "")
+        number = counter.next_table()
+        html_parts.append(_table(
+            ["State", f"<i>T</i> at {wl} nm (%)", "State", f"<i>T</i> at {wl} nm (%)",
+             "Δ<i>E</i><sub>00</sub>"], rows,
+            f'<span class="label">Table {number}.</span> Pairs of states with the same '
+            f"transmittance at {wl} nm (within {same} {points}) and the colour difference "
+            f"between them.{more}", text_columns=(0, 2)))
+    notes = [n for n in contrast["note"] if n]
+    if notes:
+        html_parts.append(f'<p class="note">Note: the transmittance at {wl} nm was '
+                          f"interpolated or missing for {len(notes)} state"
+                          f"{'s' if len(notes) != 1 else ''} (see "
+                          "<code>single_wavelength.csv</code>).</p>")
+    if figure_uri:
+        html_parts.append(_figure(
+            figure_uri, counter.next_figure(),
+            f"Colour difference from the reference state against the transmittance change at "
+            f"{wl} nm. If this wavelength described the colour change, the states would lie on "
+            "one rising curve; states at the same Δ<i>T</i> but at different heights have the "
+            "same contrast and a different colour. Reverse-scan segments are dashed.",
+            "Colour difference against single-wavelength transmittance change"))
+    return "".join(html_parts)
+
+
 def _profile_part(check: pd.DataFrame, settings: Settings, counter: _Counter) -> str:
     compared = check.dropna(subset=["dE00_full_vs_visible"])
     if compared.empty:
@@ -611,13 +695,18 @@ def _limitations(repeats: bool = False) -> str:
 def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
                  record: dict, pairs: pd.DataFrame | None = None,
                  check: pd.DataFrame | None = None, repeat: pd.DataFrame | None = None,
+                 contrast: pd.DataFrame | None = None, same_T_percent: float = 1.0,
+                 wavelength_given: bool = False,
                  title: str | None = None, figures: bool = True,
                  generated: datetime | None = None, tolerance_V: float = 1e-3) -> str:
     """The report as an HTML string.
 
     ``record`` is :func:`colorlab.export.settings_record` for the same run; ``pairs``,
     ``check`` and ``repeat`` are the forward/reverse, profile and cycle-to-cycle tables when
-    they were computed, and ``tolerance_V`` the potential tolerance they were built with. With
+    they were computed, and ``tolerance_V`` the potential tolerance they were built with.
+    ``contrast`` is :func:`colorlab.analysis.single_wavelength` for the same results, with the
+    threshold ``same_T_percent``; ``wavelength_given`` says whether its wavelength was chosen
+    by the user rather than found automatically. With
     ``figures=False`` (or without matplotlib) the figures are left out. ``generated`` fixes
     the time stamp, e.g. for reproducible output in tests.
     """
@@ -626,7 +715,10 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
     title = title or f"Colorimetric analysis of {name}"
     counter = _Counter()
     any_colour = bool((results["status"] == "ok").any())
-    uris = _figures(series, results, settings, pairs) if figures and any_colour else None
+    contrast_summary = (single_wavelength_summary(contrast, results, same_T_percent)
+                        if contrast is not None else None)
+    uris = (_figures(series, results, settings, pairs, contrast) if figures and any_colour
+            else None)
     has_pairs = pairs is not None and not pairs.empty
 
     results_html = ["<h3>3.1 Colour coordinates</h3>",
@@ -670,6 +762,12 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
         results_html.append(_hysteresis_part(pairs, settings, counter,
                                              uris.get("hysteresis") if uris else None,
                                              tolerance_V))
+    if contrast_summary:
+        sub += 1
+        results_html.append(f"<h3>3.{sub} Single wavelength and colour</h3>")
+        results_html.append(_single_wavelength_part(
+            contrast, results, contrast_summary, counter,
+            uris.get("single_wavelength") if uris else None))
     if check is not None:
         sub += 1
         results_html.append(f"<h3>3.{sub} Influence of the wavelength range</h3>")
@@ -693,11 +791,13 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
 <h1>{_e(title)}</h1>
 <div class="meta">Report generated by ColorLab {_e(__version__)} on {stamp}.<br>
 {_e(settings.label())}; reference state {_e(record.get('reference_state') or '-')}.</div>
-<div class="abstract">{_summary(results, settings, pairs, series)}</div>
+<div class="abstract">{_summary(results, settings, pairs, series, contrast_summary)}</div>
 <h2>1. Data</h2>
 {_data_section(series, results, record)}
 <h2>2. Colorimetric method</h2>
-{_method_section(settings, _repeat_method(tolerance_V) if has_repeats else '')}
+{_method_section(settings, (_repeat_method(tolerance_V) if has_repeats else '')
+                 + (_single_wavelength_method(contrast_summary, wavelength_given)
+                    if contrast_summary else ''))}
 <h2>3. Results</h2>
 {''.join(results_html)}
 <h2>4. Data quality</h2>

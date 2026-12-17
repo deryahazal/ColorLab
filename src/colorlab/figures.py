@@ -21,7 +21,7 @@ from .importer import Series
 
 SINGLE_COLUMN_IN = 3.35  # common single-column width of journals
 FORMATS = ("svg", "pdf", "png")
-FIGURES = ("ab_path", "xy_path", "spectra", "lightness", "hysteresis")
+FIGURES = ("ab_path", "xy_path", "spectra", "lightness", "hysteresis", "single_wavelength")
 
 _STYLE = {
     "font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8, "legend.fontsize": 7,
@@ -78,8 +78,10 @@ def _path(ax, results: pd.DataFrame, x: str, y: str, label_axis: bool) -> None:
     ax.scatter(ref[x], ref[y], s=60, facecolors="none", edgecolors="0.1", linewidths=0.7,
                zorder=3, label="reference")
     if label_axis and ok["potential_V"].notna().any():
+        labelled = set()  # repeated cycles: label each potential once, where it first occurs
         for _, r in ok.iterrows():
-            if r["branch"] != "reverse":
+            if r["branch"] != "reverse" and r["potential_V"] not in labelled:
+                labelled.add(r["potential_V"])
                 ax.annotate(f"{r['potential_V']:g}", (r[x], r[y]), xytext=(3, 3),
                             textcoords="offset points", fontsize=6, color="black")
 
@@ -219,6 +221,27 @@ def hysteresis(pairs: pd.DataFrame):
     return fig
 
 
+def single_wavelength(contrast: pd.DataFrame, results: pd.DataFrame):
+    """ΔE00 from the reference against the transmittance change at one wavelength.
+
+    If the single wavelength described the colour change, the states would lie on one
+    rising curve; states at the same ΔT but different heights have the same contrast and a
+    different colour. Reverse-branch segments are dashed."""
+    plt = _plt()
+    table = results.drop(columns=["dT_percent"], errors="ignore").merge(
+        contrast[["state_id", "dT_percent"]], on="state_id", how="left")
+    table.loc[table["dT_percent"].isna(), "status"] = "no single-wavelength value"
+    wavelength = float(contrast["wavelength_nm"].iloc[0])
+    with plt.rc_context(_STYLE):
+        fig, ax = plt.subplots(figsize=(SINGLE_COLUMN_IN, SINGLE_COLUMN_IN * 0.8))
+        _path(ax, table, "dT_percent", "dE00", label_axis=True)
+        ax.axvline(0, color="0.85", lw=0.5, zorder=0)
+        ax.set_xlabel(f"ΔT at {wavelength:g} nm (%T, from the reference)")
+        ax.set_ylabel("ΔE00 from the reference")
+        ax.set_ylim(bottom=0)
+    return fig
+
+
 def _save(fig, fmt: str) -> bytes:
     if fmt not in FORMATS:
         raise ValueError(f"format must be one of {FORMATS}")
@@ -238,21 +261,24 @@ def render(fig, fmt: str = "svg", close: bool = True) -> bytes:
 
 
 def build_all(series: Series, results: pd.DataFrame, settings: Settings,
-              pairs: pd.DataFrame | None = None) -> dict:
+              pairs: pd.DataFrame | None = None, contrast: pd.DataFrame | None = None) -> dict:
     """{name: figure} for every figure that applies to this series."""
     figures = {"ab_path": ab_path(results, settings), "xy_path": xy_path(results, settings),
                "spectra": spectra(series, results), "lightness": lightness(results, settings)}
     if pairs is not None and pairs["dE00"].notna().any():
         figures["hysteresis"] = hysteresis(pairs)
+    if contrast is not None and contrast["dT_percent"].notna().sum() >= 2:
+        figures["single_wavelength"] = single_wavelength(contrast, results)
     return figures
 
 
 def write_all(folder: str | Path, series: Series, results: pd.DataFrame, settings: Settings,
-              pairs: pd.DataFrame | None = None, formats: tuple[str, ...] = ("svg", "png")) -> list[Path]:
+              pairs: pd.DataFrame | None = None, formats: tuple[str, ...] = ("svg", "png"),
+              contrast: pd.DataFrame | None = None) -> list[Path]:
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     paths = []
-    for name, fig in build_all(series, results, settings, pairs).items():
+    for name, fig in build_all(series, results, settings, pairs, contrast).items():
         for fmt in formats:
             path = folder / f"{name}.{fmt}"
             path.write_bytes(_save(fig, fmt))

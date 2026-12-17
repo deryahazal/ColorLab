@@ -28,6 +28,7 @@ profile, move through the measured states, compare two states, and download
 python -m colorlab analyze examples/hysteresis_scan.csv --compare c1_f03 c1_r07 --out results --figures svg,png --report
 python -m colorlab analyze examples/hysteresis_scan_360-830nm_1nm.csv --profile full --observer 10 --profile-check
 python -m colorlab analyze examples/hysteresis_scan_3cycles.csv --out results --report
+python -m colorlab analyze examples/same_at_550nm.csv --wavelength 550
 ```
 
 | Option | Meaning |
@@ -39,6 +40,8 @@ python -m colorlab analyze examples/hysteresis_scan_3cycles.csv --out results --
 | `--reference STATE` | reference state for ΔE (default: first computed state) |
 | `--compare A B` | difference between two states |
 | `--tolerance-V` | potential tolerance for forward/reverse pairing and for repeats (default 0.001) |
+| `--wavelength NM` | wavelength for the single-wavelength contrast (default: where the transmittance changes most from the reference, see below) |
+| `--same-t PERCENT` | states within this many percentage points of T at that wavelength count as the same (default 1) |
 | `--out DIR` | write the result files below |
 | `--figures svg,pdf,png` | also write figures to `DIR/figures` |
 | `--report` | also write `DIR/report.html`, a single-file report (see below) |
@@ -52,6 +55,8 @@ Files written with `--out`:
   (`cycle_variation_dE00`), `ratio_to_cycle_variation` and `exceeds_cycle_variation`
 - `cycle_variation.csv`: with repeated scans of the same film, the colour differences
   between cycles for every branch and potential (see below)
+- `single_wavelength.csv`: transmittance at one wavelength for every state compared with
+  the reference, its change (`dT_percent`, `dA`) and the ΔE00 from the same reference
 - `profile_check.csv`: with `--profile-check`
 - `issues.csv`: every data-quality decision, with the line in the input file
 - `settings.json`: illuminant, observer, grid, data sources, library versions and the
@@ -84,6 +89,35 @@ state at that potential; otherwise forward and reverse could be mixed up.
 
 `examples/hysteresis_scan_3cycles.csv` is a synthetic series of three cycles with 0.2 %T noise.
 
+## Single wavelength and colour
+
+Electrochromic switching is usually reported as the change in transmittance at one
+wavelength. ColorLab puts that number next to the colour difference, so you can see what
+it misses:
+
+- **Wavelength.** Give it with `--wavelength` (in the app: *Wavelength (nm)*), for example
+  the absorption maximum of your film. Without it, ColorLab uses the point of the 380-780 nm
+  grid where the transmittance of some state differs most from the reference state, and
+  says so.
+- **Values.** T at that wavelength is read from the measured spectrum, linearly between the
+  two neighbouring points if that wavelength itself was not measured (the `note` column says
+  so). `dT_percent` is the change from the reference in percentage points, `dA` =
+  -log10(T / T_ref) the change in decadic absorbance (often written ΔOD).
+- **Same transmittance, different colour.** Pairs of states whose T differs by at most
+  `--same-t` percentage points (default 1) are listed with the ΔE00 between them, largest
+  first (report and app).
+- **Order.** For every pair of states ColorLab checks whether the one with the larger
+  |ΔT| also has the larger ΔE00 from the reference. Pairs whose |ΔT| differ by no more than
+  `--same-t` are not counted.
+- **Figure** `single_wavelength`: ΔE00 against ΔT. If one wavelength described the colour
+  change, the states would lie on one rising curve.
+
+Only states that were compared with the reference (same optical reference and geometry)
+are included. The comparison is descriptive.
+
+`examples/same_at_550nm.csv` with `--wavelength 550` is the extreme case: every state has
+50 % T, and the first and last differ by ΔE00 = 18.8.
+
 ## HTML report
 
 `--report` (or *Prepare report* in the app) writes one self-contained HTML file that is
@@ -95,8 +129,8 @@ written like the methods and results sections of a paper:
    CIEDE2000, chromaticity, dominant wavelength and luminous transmittance, with the
    standards they follow.
 3. **Results**: the coordinates of every state (Table 1), the figures, cycle-to-cycle variation,
-   forward vs reverse at equal potential and, with `--profile-check`, the influence of the
-   wavelength range.
+   forward vs reverse at equal potential, single wavelength and colour and, with
+   `--profile-check`, the influence of the wavelength range.
 4. **Data quality**: every importer decision, with the line in the input file.
 5. **Reproducibility**: settings, software versions and the full `settings.json`.
 6. **Limitations** and **References**.

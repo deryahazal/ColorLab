@@ -2,7 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from colorlab.analysis import compare, compute, hysteresis_pairs, hysteresis_summary
+from colorlab.analysis import (compare, compute, hysteresis_pairs, hysteresis_summary,
+                               single_wavelength)
 from colorlab.cli import main
 from colorlab.core import Settings
 from colorlab.importer import read_series
@@ -88,7 +89,8 @@ def figures():
 
 def test_all_figures_render(figures, results):
     series = read_series(hysteresis_scan())
-    built = figures.build_all(series, results, Settings(), hysteresis_pairs(results))
+    built = figures.build_all(series, results, Settings(), hysteresis_pairs(results),
+                              single_wavelength(series, results, 600))
     assert set(built) == set(figures.FIGURES)
     svg = figures.render(built.pop("ab_path"), "svg").decode()
     assert svg.lstrip().startswith("<?xml") and "<text" in svg  # text stays editable
@@ -120,4 +122,4 @@ def test_cli_writes_hysteresis_and_figures(figures, tmp_path, capsys):
     assert "largest dE00" in capsys.readouterr().out
     assert len(pd.read_csv(tmp_path / "o" / "hysteresis.csv")) == 4
     assert (tmp_path / "o" / "figures" / "hysteresis.pdf").exists()
-    assert len(list((tmp_path / "o" / "figures").glob("*.svg"))) == 5
+    assert len(list((tmp_path / "o" / "figures").glob("*.svg"))) == 6

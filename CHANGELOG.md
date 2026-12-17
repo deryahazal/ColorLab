@@ -6,6 +6,13 @@ prepared for that release.
 
 ## Unreleased
 
+- Single wavelength and colour: the transmittance at one wavelength (given with
+  `--wavelength`, or where it changes most from the reference) for every state, its change
+  in percentage points and in absorbance, next to ΔE00 (`single_wavelength.csv`). Pairs of
+  states with the same transmittance there (within `--same-t`, default 1 %T) are listed with
+  the colour difference between them, and pairs ordered differently by |ΔT| and by ΔE00
+  are counted. Shown in the command line output, the app, a new figure and the report.
+- Figures: with repeated cycles each potential is labelled once instead of once per cycle.
 - Cycle-to-cycle variation from repeated scans: states of the same film, branch and
   potential from another cycle or replicate are compared with each other
   (`cycle_variation.csv`). Every forward/reverse pair is compared with the largest

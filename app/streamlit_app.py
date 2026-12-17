@@ -13,8 +13,10 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from colorlab.analysis import (compare, compute, hysteresis_pairs, hysteresis_summary,
-                               profile_check, cycle_variation, cycle_variation_summary)
+from colorlab.analysis import (compare, compute, contrast_wavelength, cycle_variation,
+                               cycle_variation_summary, hysteresis_pairs, hysteresis_summary,
+                               profile_check, same_transmittance_pairs, single_wavelength,
+                               single_wavelength_summary)
 from colorlab.core import ILLUMINANTS, OBSERVERS, PROFILES, Settings, spectral_locus, white_xy
 from colorlab.export import settings_record
 from colorlab.figures import FORMATS, build_all, render
@@ -295,6 +297,64 @@ if repeat_summary:
         else:
             st.dataframe(rep, hide_index=True)
 
+# Single wavelength and colour
+st.header("Single wavelength and colour")
+auto_nm = contrast_wavelength(series, results)
+contrast, contrast_summary, wavelength_given, same_t = pd.DataFrame(), None, False, 1.0
+if auto_nm is None:
+    st.markdown("Needs at least two states that differ from the reference state.")
+else:
+    left, right = st.columns(2)
+    wavelength = left.number_input("Wavelength (nm)", min_value=200.0, max_value=2500.0,
+                                   value=auto_nm, step=1.0, format="%g",
+                                   key=f"sw_nm:{name}:{reference}:{profile_key}")
+    same_t = right.number_input("Same transmittance within (%T)", min_value=0.0,
+                                max_value=20.0, value=1.0, step=0.5, format="%g", key="sw_same")
+    wavelength_given = wavelength != auto_nm
+    contrast = single_wavelength(series, results, wavelength)
+    contrast_summary = single_wavelength_summary(contrast, results, same_t)
+    if contrast_summary is None:
+        st.markdown(f"No two compared states were measured at {wavelength:g} nm.")
+    else:
+        s = contrast_summary
+        text = ("" if wavelength_given else
+                f"{wavelength:g} nm is where the transmittance changes most from the "
+                "reference state; enter the absorption maximum of your film to use it instead. ")
+        text += (f"At {wavelength:g} nm the largest change is {s['max_abs_dT_percent']:.1f} %T "
+                 f"(ΔE00 = {s['dE00_at_max_dT']:.2f}); the largest colour difference, "
+                 f"ΔE00 = {s['max_dE00']:.2f}, comes with ΔT = {s['dT_at_max_dE00']:+.1f} %T. ")
+        if s["same_T_pairs"]:
+            text += (f"{s['same_T_pairs']} pairs of states have the same transmittance within "
+                     f"{same_t:g} %T but differ in colour by up to ΔE00 = "
+                     f"{s['same_T_max_dE00']:.2f}. ")
+        else:
+            text += f"No two states have the same transmittance within {same_t:g} %T. "
+        text += (f"{s['ordered_differently']} of {s['order_pairs']} pairs of states are ordered "
+                 "differently by the size of ΔT and by ΔE00.")
+        st.markdown(text)
+        shown = results.merge(contrast[["state_id", "dT_percent"]], on="state_id", how="left")
+        has = shown["dT_percent"].notna()
+        sw = go.Figure()
+        sw.add_scatter(x=[v if good else None for v, good in zip(shown["dT_percent"], has)],
+                       y=[v if good else None for v, good in zip(shown["dE00"], has)],
+                       mode="lines+markers", text=order, hoverinfo="text",
+                       line=dict(color="#555", width=1),
+                       marker=dict(size=9, color=list(shown["srgb_hex"].replace("", "#ffffff")),
+                                   line=dict(color="black", width=1)))
+        st.plotly_chart(plot_style(sw, f"ΔT at {wavelength:g} nm (%T)", "ΔE00 from the reference"),
+                        width="stretch", theme=None)
+        same_pairs = same_transmittance_pairs(contrast, results, same_t)
+        if len(same_pairs):
+            with st.expander(f"Pairs with the same transmittance at {wavelength:g} nm, "
+                             "largest colour difference first"):
+                top = same_pairs.head(10)[["state_a", "T_a_percent", "state_b", "T_b_percent",
+                                          "dE00"]].copy()
+                top.columns = ["State A", "T A (%)", "State B", "T B (%)", "ΔE00"]
+                for column in ("T A (%)", "T B (%)"):
+                    top[column] = top[column].map(lambda v: number(v, 1))
+                top["ΔE00"] = top["ΔE00"].map(number)
+                plain_table(top)
+
 full_capable, _ = spectra_on(series, PROFILES["full"])
 if full_capable:
     st.header("Wavelength range check")
@@ -328,27 +388,32 @@ record = settings_record(series, settings, results, input_bytes=raw,
                          import_options=asdict(options) if options else None)
 record["input"]["file"] = name
 st.subheader("Download")
-d1, d2, d3 = st.columns(3)
+d1, d2, d3, d4 = st.columns(4)
 d1.download_button("coordinates.csv", results.to_csv(index=False, float_format="%.6f"),
                    file_name="coordinates.csv", mime="text/csv")
 d2.download_button("settings.json", json.dumps(record, indent=2, default=str),
                    file_name="settings.json", mime="application/json")
+if not contrast.empty:
+    d3.download_button("single_wavelength.csv", contrast.to_csv(index=False, float_format="%.6f"),
+                       file_name="single_wavelength.csv", mime="text/csv")
 if options:
-    d3.download_button("series_long.csv",
+    d4.download_button("series_long.csv",
                        wide_to_long(read_table(raw, name), options).to_csv(index=False),
                        file_name="series_long.csv", mime="text/csv")
 
 if st.button("Prepare report", key="report_on"):
     check = profile_check(series, settings) if full_capable else None
     report = build_report(series, settings, results, record=record, pairs=pairs, check=check,
-                          repeat=repeat)
+                          repeat=repeat, contrast=contrast if not contrast.empty else None,
+                          same_T_percent=same_t, wavelength_given=wavelength_given)
     st.download_button("report.html", report, file_name="colorlab_report.html",
                        mime="text/html")
 
 fmt = st.radio("Figure format", FORMATS, horizontal=True, key="fig_fmt")
 if st.button("Prepare figures", key="fig_on"):
     try:
-        rendered = {n: render(f, fmt) for n, f in build_all(series, results, settings, pairs).items()}
+        rendered = {n: render(f, fmt) for n, f in build_all(
+            series, results, settings, pairs, contrast if not contrast.empty else None).items()}
     except ImportError as error:
         st.error(str(error))
         rendered = {}
