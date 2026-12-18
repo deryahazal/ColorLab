@@ -6,6 +6,14 @@ prepared for that release.
 
 ## Unreleased
 
+- Switching time: for potential steps measured over time (`potential_V` and `time_s`), the
+  time to reach 90 % of the full change (`--switch-fraction`) at the single wavelength, by
+  luminous transmittance and by colour (1 - ΔE00 to the end / ΔE00 across the step), and
+  the time after which the colour stays within ΔE00 = 1 of the end (`--settled-de`).
+  `switching.csv` and `switching_progress.csv`, a new figure, a report section (with the
+  reference to Hassab et al. 2018), the command line output and the app. New synthetic
+  example `switching_steps.csv`. States of step experiments are no longer treated as
+  repeats for the cycle-to-cycle variation, and figures plot them against time.
 - Measurement uncertainty: standard uncertainties of the measured transmittance (noise
   `--u-noise`, offset `--u-offset`, scale `--u-scale`, wavelength scale `--u-wavelength`)
   are propagated to the colour by a Monte Carlo method (JCGM 101:2008; `--mc-trials`,

@@ -57,6 +57,10 @@ measured spectrum to a statement about colour explicit and repeatable.
   it gives the colour difference between them. Potentials are matched, never
   interpolated. If you scanned the film more than once, it also tells you whether that
   difference is larger than the difference from one cycle to the next.
+- **Times switching by colour, not only at one wavelength.** For potential steps measured
+  over time, it gives the time to reach 90 % of the change (t90) at one wavelength, by
+  luminous transmittance and by colour, and when the colour settles. The colour can take
+  much longer than the wavelength usually reported.
 - **Tells you which differences the instrument can resolve.** Give the noise, offset,
   scale and wavelength uncertainty of your spectrophotometer, and ColorLab carries them
   through the colour calculation by Monte Carlo trials (JCGM 101:2008). You get the
@@ -142,6 +146,8 @@ The full rules are in [docs/data_contract.md](docs/data_contract.md).
 | `hysteresis.csv` | Forward vs reverse scan at the same potential |
 | `cycle_variation.csv` | Differences from cycle to cycle on the same film |
 | `single_wavelength.csv` | Transmittance change at one wavelength next to ΔE00 |
+| `switching.csv` | Switching time of every potential step (t90 by wavelength, luminous transmittance and colour) |
+| `switching_progress.csv` | Progress of every state of every step towards its end |
 | `uncertainty.csv` | Uncertainty of every colour value, with `--u-noise` and the other `--u-` options |
 | `issues.csv` | Every data-quality decision, with the line in your file |
 | `settings.json` | Settings, data sources, software versions and the checksum of your file |

@@ -91,7 +91,7 @@ def test_all_figures_render(figures, results):
     series = read_series(hysteresis_scan())
     built = figures.build_all(series, results, Settings(), hysteresis_pairs(results),
                               single_wavelength(series, results, 600))
-    assert set(built) == set(figures.FIGURES)
+    assert set(built) == set(figures.FIGURES) - {"switching"}  # needs potential steps
     svg = figures.render(built.pop("ab_path"), "svg").decode()
     assert svg.lstrip().startswith("<?xml") and "<text" in svg  # text stays editable
     assert figures.render(built.pop("xy_path"), "pdf").startswith(b"%PDF")

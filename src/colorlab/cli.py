@@ -9,7 +9,8 @@ from pathlib import Path
 
 from .analysis import (Uncertainty, compare, compute, cycle_variation, cycle_variation_summary,
                        hysteresis_pairs, hysteresis_summary, profile_check, single_wavelength,
-                       single_wavelength_summary, uncertainty, uncertainty_summary)
+                       single_wavelength_summary, switching, switching_progress,
+                       switching_summary, uncertainty, uncertainty_summary)
 from .core import ILLUMINANTS, OBSERVERS, PROFILES, Settings
 from .export import settings_record, write_outputs
 from .importer import AXIS_COLUMNS, VALUE_COLUMNS, DataContractError
@@ -83,6 +84,22 @@ def _print_uncertainty(table, s: dict) -> None:
               "more than that")
 
 
+def _print_switching(table, s: dict) -> None:
+    print()
+    print(f"switching time (t{100 * s['fraction']:g}: {100 * s['fraction']:g} % of the change "
+          "from the last state before the step to the last state of the step):")
+    print(table[["cycle", "from_potential_V", "potential_V", "direction", "t_T_s",
+                 "t_luminous_s", "t_dE00_s", "t_settled_s"]].to_string(
+        index=False, float_format=lambda v: f"{v:.2f}"))
+    for direction in ("colouring", "bleaching"):
+        if direction in s:
+            d = s[direction]
+            print(f"{direction} (median of {d['steps']}): {d['t_T_s']:.2f} s at "
+                  f"{s['wavelength_nm']:g} nm, {d['t_luminous_s']:.2f} s by luminous "
+                  f"transmittance, {d['t_dE00_s']:.2f} s by colour; colour within dE00 = "
+                  f"{s['settled_dE00']:g} of the end after {d['t_settled_s']:.2f} s")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="colorlab", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -118,6 +135,16 @@ def main(argv: list[str] | None = None) -> int:
                    help="states whose transmittance at that wavelength differs by at most this "
                         "many percentage points count as having the same transmittance")
 
+    sw = a.add_argument_group(
+        "switching time", "for potential steps measured over time (potential_V and time_s): "
+        "the time to reach a fraction of the full change, at the single wavelength, by "
+        "luminous transmittance and by colour. Writes switching.csv and "
+        "switching_progress.csv with --out")
+    sw.add_argument("--switch-fraction", type=float, default=0.9, metavar="F",
+                    help="fraction of the full change, 0.9 gives t90 (default)")
+    sw.add_argument("--settled-de", type=float, default=1.0, metavar="DE00",
+                    help="the colour counts as settled once it stays within this dE00 of the "
+                         "end state (default 1)")
     u = a.add_argument_group(
         "measurement uncertainty", "standard uncertainties of the measured transmittance, "
         "propagated to the colour by Monte Carlo (JCGM 101:2008); give the values of your "
@@ -160,6 +187,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"wrote {args.output}")
             return 0
         settings = Settings(args.illuminant, OBSERVERS[args.observer], PROFILES[args.profile])
+        if not 0 < args.switch_fraction < 1:
+            raise DataContractError("--switch-fraction must lie between 0 and 1")
+        if not args.settled_de > 0:
+            raise DataContractError("--settled-de must be positive")
         try:
             u_given = Uncertainty(args.u_noise, args.u_offset, args.u_scale, args.u_wavelength,
                                   args.mc_trials, args.mc_seed)
@@ -212,6 +243,14 @@ def main(argv: list[str] | None = None) -> int:
     elif args.wavelength is not None:
         print(f"\nsingle wavelength: no transmittance at {args.wavelength:g} nm for two or more "
               "compared states")
+    switch_nm = (float(contrast["wavelength_nm"].iloc[0]) if len(contrast)
+                 else args.wavelength)
+    steps = switching(series, results, switch_nm, args.switch_fraction, args.settled_de,
+                      args.tolerance_V)
+    progress = switching_progress(series, results, switch_nm, args.tolerance_V)
+    steps_summary = switching_summary(steps, args.switch_fraction, args.settled_de)
+    if steps_summary:
+        _print_switching(steps, steps_summary)
     u_table = (uncertainty(series, results, settings, u_given) if u_given.active
                else None)
     u_summary = (uncertainty_summary(u_table, u_given, pairs, repeat)
@@ -253,6 +292,11 @@ def main(argv: list[str] | None = None) -> int:
             path = Path(args.out) / "single_wavelength.csv"
             contrast.to_csv(path, index=False, float_format="%.6f")
             print(f"wrote {path}")
+        if not steps.empty:
+            for name, table in (("switching.csv", steps), ("switching_progress.csv", progress)):
+                path = Path(args.out) / name
+                table.to_csv(path, index=False, float_format="%.6f")
+                print(f"wrote {path}")
         if u_table is not None and not u_table.empty:
             path = Path(args.out) / "uncertainty.csv"
             u_table.to_csv(path, index=False, float_format="%.6f")
@@ -265,7 +309,8 @@ def main(argv: list[str] | None = None) -> int:
             from .figures import write_all
             formats = tuple(f.strip().lower() for f in args.figures.split(",") if f.strip())
             for path in write_all(Path(args.out) / "figures", series, results, settings, pairs,
-                                  formats, contrast=contrast, uncertainty=u_table):
+                                  formats, contrast=contrast, uncertainty=u_table,
+                                  progress=progress, fraction=args.switch_fraction):
                 print(f"wrote {path}")
         if args.report:
             from .report import write_report
@@ -275,7 +320,9 @@ def main(argv: list[str] | None = None) -> int:
             path = write_report(Path(args.out) / "report.html", series, settings, results,
                                 record=record, pairs=pairs, check=check, repeat=repeat,
                                 contrast=contrast, same_T_percent=args.same_t,
-                                uncertainty=u_table,
+                                uncertainty=u_table, switching=steps,
+                                progress=progress, switch_fraction=args.switch_fraction,
+                                settled_dE00=args.settled_de,
                                 wavelength_given=args.wavelength is not None,
                                 tolerance_V=args.tolerance_V)
             print(f"wrote {path}")

@@ -16,12 +16,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .analysis import experiment_axis
 from .core import Settings, spectral_locus, white_xy
 from .importer import Series
 
 SINGLE_COLUMN_IN = 3.35  # common single-column width of journals
 FORMATS = ("svg", "pdf", "png")
-FIGURES = ("ab_path", "xy_path", "spectra", "lightness", "hysteresis", "single_wavelength")
+FIGURES = ("ab_path", "xy_path", "spectra", "lightness", "hysteresis", "single_wavelength",
+           "switching")
 
 _STYLE = {
     "font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8, "legend.fontsize": 7,
@@ -136,7 +138,7 @@ def xy_path(results: pd.DataFrame, settings: Settings, zoom: bool = True,
 def spectra(series: Series, results: pd.DataFrame, cmap: str = "viridis"):
     """Measured spectra of all states, coloured by potential (or time, or measurement order)."""
     plt = _plt()
-    axis = next((c for c in ("potential_V", "time_s") if results[c].notna().all()), "sequence")
+    axis = experiment_axis(results) or "sequence"
     label = {"potential_V": "Potential (V)", "time_s": "Time (s)", "sequence": "Measurement order"}
     with plt.rc_context(_STYLE):
         fig, ax = plt.subplots(figsize=(SINGLE_COLUMN_IN * 1.15, SINGLE_COLUMN_IN * 0.75))
@@ -170,7 +172,8 @@ def lightness(results: pd.DataFrame, settings: Settings):
     """
     plt = _plt()
     ok = results[results["status"] == "ok"]
-    x = next((c for c in ("potential_V", "time_s") if len(ok) and ok[c].notna().all()), "sequence")
+    x = experiment_axis(ok) if len(ok) else None
+    x = x or "sequence"
     table = results.assign(tau=100 * results["luminous_T"])
     tau_label = ("τv (%)" if settings.is_tau_v else
                  f"Y ({settings.illuminant}, {settings.observer_label})")
@@ -253,6 +256,39 @@ def single_wavelength(contrast: pd.DataFrame, results: pd.DataFrame):
     return fig
 
 
+def switching(progress: pd.DataFrame, settings: Settings, wavelength_nm: float | None,
+              fraction: float = 0.9):
+    """Progress of every potential step towards its end state against the time since the
+    step, for colouring (top) and bleaching (bottom): transmittance at one wavelength,
+    luminous transmittance and colour (1 - ΔE00 to the end / ΔE00 of the step). The dotted
+    line is ``fraction``; where a curve crosses it is the switching time of that measure."""
+    plt = _plt()
+    directions = [d for d in ("colouring", "bleaching") if (progress["direction"] == d).any()]
+    tau = "τv" if settings.is_tau_v else "Y"
+    measures = [("progress_T", f"T at {wavelength_nm:g} nm" if wavelength_nm else "T",
+                 "#1a4f8a", "-"),
+                ("progress_luminous", tau, "#b07a1f", "--"),
+                ("progress_dE00", "colour (ΔE00)", "#11625f", "-")]
+    with plt.rc_context(_STYLE):
+        fig, axes = plt.subplots(len(directions), 1, sharex=True, squeeze=False,
+                                 figsize=(SINGLE_COLUMN_IN,
+                                          SINGLE_COLUMN_IN * (0.45 + 0.4 * len(directions))))
+        for ax, direction in zip(axes[:, 0], directions):
+            part = progress[progress["direction"] == direction]
+            for column, label, colour, ls in measures:
+                if part[column].isna().all():
+                    continue
+                for k, (_, step) in enumerate(part.groupby("step", sort=False)):
+                    ax.plot(step["t_s"], 100 * step[column], color=colour, ls=ls, lw=0.9,
+                            label=label if k == 0 else None)
+            ax.axhline(100 * fraction, color="0.5", ls=":", lw=0.6)
+            ax.set_ylabel(f"{direction.capitalize()} progress (%)")
+        axes[0, 0].legend(frameon=False, loc="lower right")
+        axes[-1, 0].set_xlabel("Time since the potential step (s)")
+        fig.align_ylabels()
+    return fig
+
+
 def _save(fig, fmt: str) -> bytes:
     if fmt not in FORMATS:
         raise ValueError(f"format must be one of {FORMATS}")
@@ -273,7 +309,8 @@ def render(fig, fmt: str = "svg", close: bool = True) -> bytes:
 
 def build_all(series: Series, results: pd.DataFrame, settings: Settings,
               pairs: pd.DataFrame | None = None, contrast: pd.DataFrame | None = None,
-              uncertainty: pd.DataFrame | None = None) -> dict:
+              uncertainty: pd.DataFrame | None = None,
+              progress: pd.DataFrame | None = None, fraction: float = 0.9) -> dict:
     """{name: figure} for every figure that applies to this series."""
     figures = {"ab_path": ab_path(results, settings), "xy_path": xy_path(results, settings),
                "spectra": spectra(series, results), "lightness": lightness(results, settings)}
@@ -281,18 +318,23 @@ def build_all(series: Series, results: pd.DataFrame, settings: Settings,
         figures["hysteresis"] = hysteresis(pairs, uncertainty)
     if contrast is not None and contrast["dT_percent"].notna().sum() >= 2:
         figures["single_wavelength"] = single_wavelength(contrast, results)
+    if progress is not None and (progress["direction"] != "").any():
+        wavelength = (float(contrast["wavelength_nm"].iloc[0])
+                      if contrast is not None and len(contrast) else None)
+        figures["switching"] = switching(progress, settings, wavelength, fraction)
     return figures
 
 
 def write_all(folder: str | Path, series: Series, results: pd.DataFrame, settings: Settings,
               pairs: pd.DataFrame | None = None, formats: tuple[str, ...] = ("svg", "png"),
               contrast: pd.DataFrame | None = None,
-              uncertainty: pd.DataFrame | None = None) -> list[Path]:
+              uncertainty: pd.DataFrame | None = None,
+              progress: pd.DataFrame | None = None, fraction: float = 0.9) -> list[Path]:
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     paths = []
-    for name, fig in build_all(series, results, settings, pairs, contrast,
-                               uncertainty).items():
+    for name, fig in build_all(series, results, settings, pairs, contrast, uncertainty,
+                               progress, fraction).items():
         for fmt in formats:
             path = folder / f"{name}.{fmt}"
             path.write_bytes(_save(fig, fmt))

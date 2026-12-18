@@ -151,9 +151,14 @@ def cycle_variation(results: pd.DataFrame, tolerance_V: float = 1e-3) -> pd.Data
     cycles, so the result combines measurement precision with any drift of the film: it
     is not a repeatability in the metrological sense (VIM 2.20). Without a declared branch, a
     group in which one run holds several states is left out, because its forward and
-    reverse states cannot be told apart.
+    reverse states cannot be told apart. States of potential-step experiments (see
+    :func:`switching`) are left out: there the states at one potential follow the response
+    of the film over time and are not repeats.
     """
-    usable = results[(results["status"] == "ok") & results["potential_V"].notna()]
+    kinetic = {s for previous, step in _steps(results, tolerance_V)
+               for s in (*previous["state_id"], *step["state_id"])}
+    usable = results[(results["status"] == "ok") & results["potential_V"].notna()
+                     & ~results["state_id"].isin(kinetic)]
     rows = []
     for key, group in usable.groupby([*FILM, "branch"], sort=False):
         film, branch = key[:-1], key[-1]
@@ -626,4 +631,207 @@ def uncertainty_summary(table: pd.DataFrame, u: Uncertainty | dict,
         limits = [_state_limit(table, s.split(";")) for s in valid["states"]]
         summary.update(repeat_groups=int(len(valid)),
                        repeat_within=int((valid["max_dE00"].to_numpy() <= np.array(limits)).sum()))
+    return summary
+
+
+# Switching time. Electrochromic switching speed is usually reported as t90, the time to
+# reach 90 % of the full optical change at one wavelength after a potential step, but no
+# standard fixes the threshold, the wavelength or the end points (Hassab et al. 2018). The
+# same time is given here for the transmittance at one wavelength, for the luminous
+# transmittance and for the colour, with the end points stated.
+
+SWITCHING_COLUMNS = ["sample_id", "specimen_id", "replicate_id", "cycle", "step",
+                     "from_potential_V", "potential_V", "direction", "t_start_s", "states",
+                     "from_state", "to_state", "dE00_step", "d_luminous_T", "wavelength_nm",
+                     "dT_percent", "t_T_s", "t_luminous_s", "t_dE00_s", "t_settled_s",
+                     "dE00_last_interval", "note"]
+STEP_RUN = ("sample_id", "specimen_id", "optical_reference", "geometry", "replicate_id")
+
+
+def _first_crossing(t: np.ndarray, f: np.ndarray, level: float) -> float:
+    """First time at which ``f`` reaches ``level``, linear between samples; NaN if never."""
+    above = np.flatnonzero(f >= level)
+    if not above.size:
+        return np.nan
+    i = int(above[0])
+    if i == 0:
+        return float(t[0])
+    return float(t[i - 1] + (level - f[i - 1]) / (f[i] - f[i - 1]) * (t[i] - t[i - 1]))
+
+
+def _settled(t: np.ndarray, d: np.ndarray, limit: float) -> float:
+    """Time after which ``d`` stays at or below ``limit``, linear between samples."""
+    above = np.flatnonzero(d > limit)
+    if not above.size:
+        return float(t[0])
+    j = int(above[-1])
+    if j == len(d) - 1:
+        return np.nan
+    return float(t[j] + (d[j] - limit) / (d[j] - d[j + 1]) * (t[j + 1] - t[j]))
+
+
+def _steps(results: pd.DataFrame, tolerance_V: float) -> list[tuple[pd.DataFrame, pd.DataFrame]]:
+    """(previous step, step) for every change of potential in time-resolved runs."""
+    usable = results[(results["status"] == "ok") & results["potential_V"].notna()
+                     & results["time_s"].notna()]
+    out = []
+    for _, run in usable.groupby(list(STEP_RUN), sort=False):
+        run = run.sort_values("sequence")
+        E = run["potential_V"].to_numpy(float)
+        cycle = run["cycle"].astype(str).to_numpy()
+        new = np.r_[True, (np.abs(np.diff(E)) > tolerance_V) | (cycle[1:] != cycle[:-1])]
+        starts = np.flatnonzero(new)
+        steps = [run.iloc[a:b] for a, b in zip(starts, np.r_[starts[1:], len(run)])]
+        for previous, step in zip(steps, steps[1:]):
+            if abs(step["potential_V"].iloc[0] - previous["potential_V"].iloc[0]) > tolerance_V:
+                out.append((previous, step))
+    return out
+
+
+def experiment_axis(results: pd.DataFrame, tolerance_V: float = 1e-3) -> str | None:
+    """The column to plot states against: time for potential-step experiments (time-resolved
+    states with at least one change of potential), else potential, else time, else None."""
+    if _steps(results, tolerance_V):
+        return "time_s"
+    for column in ("potential_V", "time_s"):
+        if results[column].notna().all():
+            return column
+    return None
+
+
+PROGRESS_COLUMNS = ["step", "direction", "state_id", "sequence", "t_s", "progress_T",
+                    "progress_luminous", "progress_dE00", "dE00_to_end"]
+
+
+def _step_progress(series: Series, start: pd.Series, step: pd.DataFrame,
+                   wavelength_nm: float | None) -> dict:
+    """Progress of one step from ``start`` to its last state, for every state of the step."""
+    end = step.iloc[-1]
+    lab = step[["L*", "a*", "b*"]].to_numpy(float)
+    lab0, lab1 = (start[["L*", "a*", "b*"]].to_numpy(float),
+                  end[["L*", "a*", "b*"]].to_numpy(float))
+    Y, Y0, Y1 = step["luminous_T"].to_numpy(float), start["luminous_T"], end["luminous_T"]
+    total = float(delta_E(lab0, lab1, "dE00"))
+    to_end = np.atleast_1d(delta_E(lab, lab1, "dE00"))
+    nan = np.full(len(step), np.nan)
+    out = {"t": step["time_s"].to_numpy(float) - float(step["time_s"].iloc[0]),
+           "total": total, "to_end": to_end, "dY": float(Y1 - Y0),
+           "progress_dE00": 1 - to_end / total + 0.0 if total > 0 else nan,
+           "progress_luminous": (Y - Y0) / (Y1 - Y0) + 0.0 if Y1 != Y0 else nan,
+           "progress_T": nan, "dT": np.nan, "T_missing": False}
+    if wavelength_nm is not None:
+        T = np.array([_measured_T(series.measured[s], wavelength_nm)[0]
+                      for s in [start["state_id"], *step["state_id"]]])
+        out["dT"] = float(T[-1] - T[0])
+        out["T_missing"] = not np.isfinite(T).all()
+        if not out["T_missing"] and T[-1] != T[0]:
+            out["progress_T"] = (T[1:] - T[0]) / (T[-1] - T[0]) + 0.0
+    return out
+
+
+def _direction(dY: float) -> str:
+    return "colouring" if dY < 0 else "bleaching" if dY > 0 else ""
+
+
+def switching_progress(series: Series, results: pd.DataFrame,
+                       wavelength_nm: float | None = None,
+                       tolerance_V: float = 1e-3) -> pd.DataFrame:
+    """Progress of every state of every potential step towards the end of its step (0 at the
+    last state before the step, 1 at the last state of the step), for the transmittance at
+    ``wavelength_nm``, the luminous transmittance and the colour (see :func:`switching`).
+    ``t_s`` is the time since the first state of the step."""
+    if wavelength_nm is None:
+        wavelength_nm = contrast_wavelength(series, results)
+    frames = []
+    for number, (previous, step) in enumerate(_steps(results, tolerance_V), start=1):
+        p = _step_progress(series, previous.iloc[-1], step, wavelength_nm)
+        frames.append(pd.DataFrame({
+            "step": number, "direction": _direction(p["dY"]),
+            "state_id": step["state_id"].to_numpy(), "sequence": step["sequence"].to_numpy(),
+            "t_s": p["t"], "progress_T": p["progress_T"],
+            "progress_luminous": p["progress_luminous"], "progress_dE00": p["progress_dE00"],
+            "dE00_to_end": p["to_end"]}))
+    if not frames:
+        return pd.DataFrame(columns=PROGRESS_COLUMNS)
+    return pd.concat(frames, ignore_index=True)[PROGRESS_COLUMNS]
+
+
+def switching(series: Series, results: pd.DataFrame, wavelength_nm: float | None = None,
+              fraction: float = 0.9, settled_dE00: float = 1.0,
+              tolerance_V: float = 1e-3) -> pd.DataFrame:
+    """Switching time of every potential step in a time-resolved series.
+
+    A step is a run of consecutive states (in measurement order, within one film, replicate
+    and cycle) at the same potential that follows a state at another potential. Time is
+    counted from the first state of the step, which is taken to be recorded at the moment
+    of switching. The change runs from the last state before the step to the last state of
+    the step, so the result is relative to how long the potential was held.
+
+    ``t_T_s``, ``t_luminous_s`` and ``t_dE00_s`` are the times at which the step first
+    reaches ``fraction`` (default 0.9, i.e. t90) of its full change, linear between states:
+    for the transmittance at ``wavelength_nm`` (measured spectrum, as in
+    :func:`single_wavelength`; default :func:`contrast_wavelength`), for the luminous
+    transmittance Y/100, and for the colour, whose progress is
+    1 - ΔE00(state, end) / ΔE00(start, end). ``t_settled_s`` is the time after which the
+    colour stays within ``settled_dE00`` of the end state. ``direction`` is 'colouring' when
+    Y falls and 'bleaching' when it rises. ``dE00_last_interval`` is the colour difference
+    between the last two states: if it is not small, the film had not reached a steady
+    state and the times are relative to an end point that was still moving.
+    """
+    if not 0 < fraction < 1:
+        raise ValueError("fraction must lie between 0 and 1")
+    if not settled_dE00 > 0:
+        raise ValueError("settled_dE00 must be positive")
+    if wavelength_nm is None:
+        wavelength_nm = contrast_wavelength(series, results)
+    rows = []
+    for number, (previous, step) in enumerate(_steps(results, tolerance_V), start=1):
+        start, end = previous.iloc[-1], step.iloc[-1]
+        p = _step_progress(series, start, step, wavelength_nm)
+        t = p["t"]
+        notes = []
+        if len(step) < 2:
+            notes.append("only one state in the step")
+        if p["T_missing"]:
+            notes.append(f"no transmittance at {wavelength_nm:g} nm for every state")
+        rows.append({
+            "sample_id": end["sample_id"], "specimen_id": end["specimen_id"],
+            "replicate_id": end["replicate_id"], "cycle": step["cycle"].iloc[0],
+            "step": number, "from_potential_V": float(start["potential_V"]),
+            "potential_V": float(end["potential_V"]), "direction": _direction(p["dY"]),
+            "t_start_s": float(step["time_s"].iloc[0]), "states": int(len(step)),
+            "from_state": start["state_id"], "to_state": end["state_id"],
+            "dE00_step": p["total"], "d_luminous_T": p["dY"],
+            "wavelength_nm": np.nan if wavelength_nm is None else float(wavelength_nm),
+            "dT_percent": 100 * p["dT"],
+            "t_T_s": _first_crossing(t, p["progress_T"], fraction),
+            "t_luminous_s": _first_crossing(t, p["progress_luminous"], fraction),
+            "t_dE00_s": _first_crossing(t, p["progress_dE00"], fraction),
+            "t_settled_s": (_settled(t, p["to_end"], settled_dE00) if p["total"] > 0
+                            else np.nan),
+            "dE00_last_interval": float(p["to_end"][-2]) if len(step) > 1 else np.nan,
+            "note": "; ".join(notes)})
+    return pd.DataFrame(rows, columns=SWITCHING_COLUMNS)
+
+
+def switching_summary(table: pd.DataFrame, fraction: float = 0.9,
+                      settled_dE00: float = 1.0) -> dict | None:
+    """Median switching times for colouring and for bleaching, or None without steps.
+
+    For each direction: the number of steps and the median of every time column, and the
+    step in which the colour lagged furthest behind the transmittance at the wavelength
+    (largest t_dE00_s - t_T_s)."""
+    valid = table[table["direction"] != ""] if len(table) else table
+    if valid.empty:
+        return None
+    summary = {"fraction": float(fraction), "settled_dE00": float(settled_dE00),
+               "steps": int(len(valid)), "wavelength_nm": float(valid["wavelength_nm"].iloc[0])}
+    for direction, group in valid.groupby("direction"):
+        part = {"steps": int(len(group))}
+        for column in ("t_T_s", "t_luminous_s", "t_dE00_s", "t_settled_s"):
+            part[column] = float(group[column].median()) if group[column].notna().any() else np.nan
+        lag = (group["t_dE00_s"] - group["t_T_s"]).dropna()
+        if len(lag):
+            part["max_colour_lag_s"] = float(lag.max())
+        summary[direction] = part
     return summary

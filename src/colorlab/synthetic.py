@@ -88,6 +88,57 @@ def hysteresis_scan(step_V: float = 0.2, lag_V: float = 0.2, intermediate: float
     return pd.DataFrame(rows)
 
 
+def switching_steps(cycles: int = 2, hold_s: float = 40.0, interval_s: float = 2.0,
+                    tau_fast_s: tuple[float, float] = (2.0, 1.5),
+                    tau_slow_s: tuple[float, float] = (8.0, 5.0),
+                    noise_T: float = 0.0, seed: int = 0) -> pd.DataFrame:
+    """Potential steps 0 V -> 0.8 V -> 0 V with spectra recorded every ``interval_s``.
+
+    The bleached film is tilt(-0.001). On colouring two species grow, each with first-order
+    kinetics: a fast one absorbing around 650 nm (peak absorbance 0.35, 60 nm wide) and a
+    slow one around 480 nm (0.20, 50 nm wide), so T = T0 * 10**(-(x_fast A_fast + x_slow
+    A_slow)) with x = 1 - exp(-t / tau) after a step to 0.8 V and x = exp(-t / tau) after a
+    step back to 0 V. ``tau_*_s`` are (colouring, bleaching) time constants. The fast band
+    dominates the transmittance change at its own wavelength, while the colour keeps moving
+    until the slow species has caught up, so the single-wavelength switching time is shorter
+    than the colour switching time.
+
+    Each cycle holds 0 V for two spectra and then steps to 0.8 V and back, ``hold_s`` each.
+    The first spectrum after a step is taken at the moment of switching. ``time_s`` counts
+    from the start of the experiment.
+    """
+    wl = GRID
+    T0 = tilt(-0.001, wl)
+    fast = 0.35 * np.exp(-(((wl - 650.0) / 60.0) ** 2))
+    slow = 0.20 * np.exp(-(((wl - 480.0) / 50.0) ** 2))
+    rng = np.random.default_rng(seed)
+    rows, sequence, time, x = [], 0, 0.0, (0.0, 0.0)
+    for cycle in range(1, cycles + 1):
+        steps = [(0.0, 2 * interval_s, None), (0.8, hold_s, 0), (0.0, hold_s, 1)]
+        for E, duration, direction in steps:
+            start = x
+            for t in np.arange(0.0, duration - 1e-9, interval_s):
+                if direction is None:
+                    x_now = start
+                else:
+                    target = 1.0 if direction == 0 else 0.0
+                    x_now = tuple(target + (s0 - target) * np.exp(-t / tau[direction])
+                                  for s0, tau in zip(start, (tau_fast_s, tau_slow_s)))
+                T = T0 * 10 ** (-(x_now[0] * fast + x_now[1] * slow))
+                if noise_T:
+                    T = T + rng.normal(0.0, noise_T, wl.size)
+                sequence += 1
+                rows += _rows(f"c{cycle}_{sequence:03d}", sequence, T, wl,
+                              potential_V=E, time_s=round(time + t, 6),
+                              potential_reference="Ag/AgCl", cycle=cycle,
+                              optical_reference="air", geometry="direct")
+            if direction is not None:
+                x = tuple(target + (s0 - target) * np.exp(-duration / tau[direction])
+                          for s0, tau in zip(start, (tau_fast_s, tau_slow_s)))
+            time += duration
+    return pd.DataFrame(rows)
+
+
 def truncated(frame: pd.DataFrame, start: float = 400.0, end: float = 750.0) -> pd.DataFrame:
     """Copy of a series measured only between ``start`` and ``end`` nm."""
     w = frame["wavelength_nm"].astype(float)
@@ -130,6 +181,7 @@ def write_examples(folder: str | Path) -> list[Path]:
         "hysteresis_scan_400-750nm.csv": truncated(hysteresis_scan()),
         "hysteresis_scan_360-830nm_1nm.csv": hysteresis_scan(wavelengths=GRID_1NM, uv_edge_nm=370),
         "hysteresis_scan_3cycles.csv": hysteresis_scan(cycles=3, noise_T=0.002, seed=1),
+        "switching_steps.csv": switching_steps(),
     }
     paths = []
     for name, frame in files.items():
