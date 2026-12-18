@@ -4,7 +4,7 @@ The tool was developed intermittently over an extended period before its first
 public release; the public history of this repository begins with the code
 prepared for that release.
 
-## Unreleased
+## 0.2.0 (2026-12-18)
 
 - Switching time: for potential steps measured over time (`potential_V` and `time_s`), the
   time to reach 90 % of the full change (`--switch-fraction`) at the single wavelength, by
