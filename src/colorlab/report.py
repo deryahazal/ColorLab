@@ -23,9 +23,9 @@ import numpy as np
 import pandas as pd
 
 from . import __version__
-from .analysis import (cycle_variation_summary, hysteresis_summary, same_transmittance_pairs,
-                       experiment_axis, single_wavelength_summary, switching_summary,
-                       uncertainty_summary)
+from .analysis import (LOW_EYE_SENSITIVITY, cycle_variation_summary, experiment_axis,
+                       hysteresis_summary, percent_of_peak, same_transmittance_pairs,
+                       single_wavelength_summary, switching_summary, uncertainty_summary)
 from .core import ILLUMINANT_SOURCES, OBSERVER_10, Settings
 from .importer import UNREPORTED, Series
 
@@ -353,7 +353,19 @@ def _single_wavelength_method(summary: dict, given: bool) -> str:
         "states is what the single wavelength does not show. States were also compared in "
         "pairs by the size of their change from the reference, once by |Δ<i>T</i>| and once by "
         "Δ<i>E</i><sub>00</sub>; pairs whose |Δ<i>T</i>| differed by no more than the same "
-        "threshold were left out of this comparison. The comparison is descriptive.</p>")
+        "threshold were left out of this comparison. The comparison is descriptive. "
+        + _eye_sentence(summary, given) + "</p>")
+
+
+def _eye_sentence(summary: dict, given: bool) -> str:
+    text = ("At <i>λ</i> the sensitivity of the eye, the colour-matching function "
+            "<span style=\"text-decoration:overline\"><i>y</i></span> of the observer relative "
+            f"to its maximum, is {_e(percent_of_peak(summary['eye_sensitivity']))}.")
+    if not given and summary["eye_sensitivity"] < LOW_EYE_SENSITIVITY:
+        text += (" The eye is almost blind there, so the contrast at this wavelength says "
+                 "little about the visible change; the absorption maximum of the film in the "
+                 "visible would be a more representative choice.")
+    return text
 
 
 def _uncertainty_method(summary: dict, refs: dict[str, int]) -> str:
@@ -940,7 +952,8 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
     title = title or f"Colorimetric analysis of {name}"
     counter = _Counter()
     any_colour = bool((results["status"] == "ok").any())
-    contrast_summary = (single_wavelength_summary(contrast, results, same_T_percent)
+    contrast_summary = (single_wavelength_summary(contrast, results, same_T_percent,
+                                                  settings.observer)
                         if contrast is not None else None)
     has_pairs = pairs is not None and not pairs.empty
     has_repeats = repeat is not None and cycle_variation_summary(repeat) is not None

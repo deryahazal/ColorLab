@@ -7,8 +7,9 @@ from dataclasses import asdict, dataclass
 import numpy as np
 import pandas as pd
 
-from .core import (FULL, VISIBLE, Settings, XYZ_to_Lab, chromaticity, delta_E, display_colours,
-                   dominant_wavelength, luminous_transmittance, spectra_to_XYZ, white_xy)
+from .core import (FULL, OBSERVER, VISIBLE, Settings, XYZ_to_Lab, chromaticity, delta_E,
+                   display_colours, dominant_wavelength, eye_sensitivity, luminous_transmittance,
+                   spectra_to_XYZ, white_xy)
 from .importer import UNREPORTED, Series, spectra_on
 
 # States are only compared when these describe the same physical measurement.
@@ -323,6 +324,17 @@ SINGLE_WAVELENGTH_COLUMNS = ["state_id", "sequence", "potential_V", "time_s", "c
 SAME_T_COLUMNS = ["state_a", "state_b", "T_a_percent", "T_b_percent", "dE00"]
 
 
+# Below this share of its peak sensitivity the eye is close to blind, and a contrast at that
+# wavelength says little about the visible change. Only used to add a hint to the output.
+LOW_EYE_SENSITIVITY = 0.01
+
+
+def percent_of_peak(sensitivity: float) -> str:
+    """Eye sensitivity as a percentage of its peak, e.g. '57 %' or '0.019 %'."""
+    value = 100 * sensitivity
+    return f"{value:.0f} %" if value >= 10 else f"{value:.2g} %"
+
+
 def contrast_wavelength(series: Series, results: pd.DataFrame) -> float | None:
     """Grid wavelength within 380-780 nm where the transmittance of a state differs most
     from the reference state, or None when no compared state differs from it."""
@@ -408,8 +420,12 @@ def same_transmittance_pairs(table: pd.DataFrame, results: pd.DataFrame,
 
 
 def single_wavelength_summary(table: pd.DataFrame, results: pd.DataFrame,
-                              same_T_percent: float = 1.0) -> dict | None:
+                              same_T_percent: float = 1.0,
+                              observer: str = OBSERVER) -> dict | None:
     """What the single wavelength misses, or None without two compared states.
+
+    ``eye_sensitivity`` is ybar at the wavelength relative to its peak (:func:`eye_sensitivity`
+    of the observer), so that a wavelength where the eye barely sees can be recognised.
 
     ``same_T_*`` describe the pairs of states with the same transmittance (within
     ``same_T_percent``) and the largest colour difference among them. ``ordered_differently``
@@ -429,6 +445,7 @@ def single_wavelength_summary(table: pd.DataFrame, results: pd.DataFrame,
     by_dE = valid.loc[valid["dE00"].idxmax()]
     summary = {
         "wavelength_nm": float(valid["wavelength_nm"].iloc[0]), "states": int(len(valid)),
+        "eye_sensitivity": eye_sensitivity(float(valid["wavelength_nm"].iloc[0]), observer),
         "same_T_percent": float(same_T_percent),
         "max_abs_dT_percent": float(abs(by_dT["dT_percent"])), "max_dT_state": by_dT["state_id"],
         "dE00_at_max_dT": float(by_dT["dE00"]),

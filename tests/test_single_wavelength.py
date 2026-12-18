@@ -110,7 +110,7 @@ def test_cli_writes_single_wavelength(tmp_path, capsys):
     out = tmp_path / "out"
     assert main(["analyze", str(path), "--wavelength", "550", "--out", str(out)]) == 0
     printed = capsys.readouterr().out
-    assert "single wavelength vs colour at 550 nm (given)" in printed
+    assert "single wavelength vs colour at 550 nm (given; eye sensitivity 99 % of its peak)" in printed
     assert "36 pairs of states have the same T within 1 %T" in printed
     table = pd.read_csv(out / "single_wavelength.csv")
     assert len(table) == 9 and (table["wavelength_nm"] == 550).all()
@@ -153,3 +153,53 @@ def test_streamlit_app_shows_single_wavelength():
     assert not app.exception
     assert any("36 pairs of states have the same transmittance within 1 %T" in m.value
                for m in app.markdown)
+
+
+def test_eye_sensitivity_follows_ybar():
+    import colour
+    from colorlab.analysis import percent_of_peak
+    from colorlab.core import OBSERVER, OBSERVER_10, eye_sensitivity
+    assert eye_sensitivity(555) == pytest.approx(1.0)
+    assert eye_sensitivity(557, OBSERVER_10) == pytest.approx(1.0)
+    ybar = colour.MSDS_CMFS[OBSERVER]
+    assert eye_sensitivity(395) == pytest.approx(ybar[395][1] / ybar[555][1])
+    assert eye_sensitivity(395.5) == pytest.approx((ybar[395][1] + ybar[396][1]) / 2)
+    assert eye_sensitivity(900) == 0.0
+    assert percent_of_peak(0.5678) == "57 %" and percent_of_peak(0.000222) == "0.022 %"
+
+
+def _violet_band_table(path):
+    """A film whose strongest change is a narrow band at 395 nm, with a weaker visible band."""
+    wl = np.arange(380, 781, 5)
+    band = lambda centre, width: np.exp(-0.5 * ((wl - centre) / width) ** 2)
+    coloured = 0.8 * 10 ** -(1.6 * band(395, 8) + 0.5 * band(605, 50))
+    pd.DataFrame({"Wavelength (nm)": wl, "0 V": np.full(wl.size, 80.0),
+                  "-2 V": 100 * coloured}).to_csv(path, index=False)
+    return path
+
+
+def test_note_when_the_automatic_wavelength_is_almost_invisible(tmp_path, capsys):
+    path = _violet_band_table(tmp_path / "violet.csv")
+    args = ["analyze", str(path), "--layout", "shared", "--unit", "percent",
+            "--optical-reference", "air"]
+    assert main(args + ["--out", str(tmp_path / "out"), "--report"]) == 0
+    out = capsys.readouterr().out
+    assert "at 395 nm (largest transmittance change from the reference; eye sensitivity" in out
+    assert "note: the eye is almost blind at 395 nm" in out
+    report = (tmp_path / "out" / "report.html").read_text(encoding="utf-8")
+    assert "The eye is almost blind there" in report
+    assert main(args + ["--wavelength", "395"]) == 0
+    out = capsys.readouterr().out
+    assert "(given; eye sensitivity" in out and "almost blind" not in out
+    assert main(args + ["--wavelength", "605"]) == 0
+    assert "almost blind" not in capsys.readouterr().out
+
+
+def test_summary_gives_eye_sensitivity_for_the_observer():
+    from colorlab.core import OBSERVER_10, eye_sensitivity
+    series, results = analysed(same_at_550())
+    table = single_wavelength(series, results, 550)
+    assert single_wavelength_summary(table, results)["eye_sensitivity"] == pytest.approx(
+        eye_sensitivity(550))
+    ten = single_wavelength_summary(table, results, observer=OBSERVER_10)
+    assert ten["eye_sensitivity"] == pytest.approx(eye_sensitivity(550, OBSERVER_10))

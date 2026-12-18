@@ -114,6 +114,13 @@ it misses:
   the absorption maximum of your film. Without it, ColorLab uses the point of the 380-780 nm
   grid where the transmittance of some state differs most from the reference state, and
   says so.
+- **Eye sensitivity.** Next to the wavelength, ColorLab gives how sensitive the eye is there:
+  ȳ of the observer relative to its peak (for the 2° observer the luminous efficiency V(λ)).
+  The largest change can lie where the eye barely sees: viologen devices change most at
+  396 nm, where the sensitivity is 0.02 % of its peak, while their visible band is near 605 nm.
+  When the automatic wavelength falls below 1 % of the peak, a note suggests giving the
+  absorption maximum of the film in the visible instead. The 1 % only decides when that note
+  appears; the wavelength itself is not changed. The switching time uses the same wavelength.
 - **Values.** T at that wavelength is read from the measured spectrum, linearly between the
   two neighbouring points if that wavelength itself was not measured (the `note` column says
   so). `dT_percent` is the change from the reference in percentage points, `dA` =

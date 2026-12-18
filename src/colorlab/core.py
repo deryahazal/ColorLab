@@ -201,6 +201,17 @@ def luminous_transmittance(XYZ: np.ndarray) -> np.ndarray:
     return np.asarray(XYZ, dtype=float)[..., 1] / 100
 
 
+def eye_sensitivity(wavelength_nm: float, observer: str = OBSERVER) -> float:
+    """ybar(lambda) / max ybar of the observer: how sensitive the eye is to light of this
+    wavelength, relative to its most sensitive wavelength. For the 2° observer ybar is the
+    photopic luminous efficiency V(lambda). Linear between table points, 0 outside the table
+    (360-830 nm)."""
+    cmfs = colour.MSDS_CMFS[observer]
+    ybar = np.asarray(cmfs.values, dtype=float)[:, 1]
+    return float(np.interp(wavelength_nm, np.asarray(cmfs.wavelengths, dtype=float),
+                           ybar / ybar.max(), left=0.0, right=0.0))
+
+
 @lru_cache(maxsize=None)
 def spectral_locus(observer: str = OBSERVER) -> tuple[np.ndarray, np.ndarray]:
     """(wavelengths, xy) of the spectral locus at the observer table's own spacing."""

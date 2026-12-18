@@ -7,8 +7,9 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from .analysis import (Uncertainty, compare, compute, cycle_variation, cycle_variation_summary,
-                       hysteresis_pairs, hysteresis_summary, profile_check, single_wavelength,
+from .analysis import (LOW_EYE_SENSITIVITY, Uncertainty, compare, compute, cycle_variation,
+                       cycle_variation_summary, hysteresis_pairs, hysteresis_summary,
+                       percent_of_peak, profile_check, single_wavelength,
                        single_wavelength_summary, switching, switching_progress,
                        switching_summary, uncertainty, uncertainty_summary)
 from .core import ILLUMINANTS, OBSERVERS, PROFILES, Settings
@@ -53,7 +54,12 @@ def _sheet(value):
 def _print_single_wavelength(s: dict, given: bool) -> None:
     how = "given" if given else "largest transmittance change from the reference"
     print()
-    print(f"single wavelength vs colour at {s['wavelength_nm']:g} nm ({how}):")
+    print(f"single wavelength vs colour at {s['wavelength_nm']:g} nm ({how}; eye sensitivity "
+          f"{percent_of_peak(s['eye_sensitivity'])} of its peak):")
+    if not given and s["eye_sensitivity"] < LOW_EYE_SENSITIVITY:
+        print(f"note: the eye is almost blind at {s['wavelength_nm']:g} nm, so the contrast there "
+              "says little about the visible change; give the absorption maximum of the film "
+              "in the visible with --wavelength")
     print(f"largest |dT| = {s['max_abs_dT_percent']:.1f} %T ({s['max_dT_state']}, "
           f"dE00 = {s['dE00_at_max_dT']:.2f}); largest dE00 = {s['max_dE00']:.2f} "
           f"({s['max_dE00_state']}, dT = {s['dT_at_max_dE00']:+.1f} %T)")
@@ -254,7 +260,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("cycle-to-cycle variation not assessed: the film was scanned only once")
     contrast = single_wavelength(series, results, args.wavelength)
-    contrast_summary = single_wavelength_summary(contrast, results, args.same_t)
+    contrast_summary = single_wavelength_summary(contrast, results, args.same_t,
+                                                 settings.observer)
     if contrast_summary:
         _print_single_wavelength(contrast_summary, given=args.wavelength is not None)
     elif args.wavelength is not None:
