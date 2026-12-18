@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict, dataclass
+
 import numpy as np
 import pandas as pd
 
@@ -434,4 +436,194 @@ def single_wavelength_summary(table: pd.DataFrame, results: pd.DataFrame,
         top = same.iloc[0]
         summary.update({"same_T_max_dE00": float(top["dE00"]), "same_T_state_a": top["state_a"],
                         "same_T_state_b": top["state_b"]})
+    return summary
+
+
+# Measurement uncertainty. The stated uncertainty of the measured transmittance is
+# propagated through the whole colour calculation by a Monte Carlo method (JCGM 101:2008,
+# GUM Supplement 1). Correlations between wavelengths matter (CIE 198-SP2:2018): noise that
+# is independent at every point largely averages out in the colour sums, whereas an offset
+# or a scale error that moves the whole spectrum does not, so the components are kept apart.
+
+@dataclass(frozen=True)
+class Uncertainty:
+    """Standard uncertainties of the measured transmittance, each with a normal distribution.
+
+    ``noise_percent``: independent at every measured point, in percentage points of T.
+    ``offset_percent``: one additive offset per spectrum, in percentage points (e.g. zero
+    level or stray light). ``scale_percent``: one relative factor per spectrum, in percent of
+    T (e.g. drift of the 100 % line between the baseline and the scan). ``wavelength_nm``: one
+    shift of the wavelength axis shared by every spectrum of the series (calibration of the
+    instrument). Offset and scale are drawn independently for every spectrum, as for drift
+    between scans; an error that is the same in every spectrum would cancel in differences.
+    """
+
+    noise_percent: float = 0.0
+    offset_percent: float = 0.0
+    scale_percent: float = 0.0
+    wavelength_nm: float = 0.0
+    trials: int = 10_000
+    seed: int = 0
+
+    def __post_init__(self) -> None:
+        for name in ("noise_percent", "offset_percent", "scale_percent", "wavelength_nm"):
+            value = getattr(self, name)
+            if not np.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be zero or positive, got {value!r}")
+        if self.trials < 100:
+            raise ValueError("trials must be at least 100")
+
+    @property
+    def active(self) -> bool:
+        return any(v > 0 for v in (self.noise_percent, self.offset_percent, self.scale_percent,
+                                   self.wavelength_nm))
+
+    def to_dict(self) -> dict:
+        return {**asdict(self), "distribution": "normal (standard uncertainties)",
+                "method": "Monte Carlo propagation of distributions (JCGM 101:2008)",
+                "coverage_interval": "probabilistically symmetric 95 % (2.5th to 97.5th "
+                                     "percentile)"}
+
+
+UNCERTAINTY_COLUMNS = ["state_id", "sequence", "potential_V", "time_s", "cycle", "branch",
+                       "L*", "u_L*", "a*", "u_a*", "b*", "u_b*", "luminous_T", "u_luminous_T",
+                       "dE00", "u_dE00", "dE00_low", "dE00_high", "same_state_dE00_95", "note"]
+_ELEMENTS_PER_CHUNK = 4_000_000
+
+
+def _draw(measured: list[tuple[np.ndarray, np.ndarray]], grid: np.ndarray, shift: np.ndarray,
+          u: Uncertainty, rng: np.random.Generator) -> np.ndarray:
+    """One simulated measurement of every state for each shift: T on the grid [n, states, wl].
+
+    The value recorded at w was taken at w + shift, so the spectrum at a grid point is the
+    recorded one at (grid - shift), interpolated linearly as in the importer."""
+    n = shift.size
+    out = np.empty((n, len(measured), grid.size))
+    # Without a wavelength shift every trial reads the spectrum at the same positions.
+    position = grid[None, :] - shift[:, None] if shift.any() else grid[None, :]
+    weights = {}  # states measured on the same wavelengths share the interpolation weights
+    for k, (wl, T) in enumerate(measured):
+        key = wl.tobytes()
+        if key not in weights:
+            p = np.clip(position, wl[0], wl[-1])
+            i = np.clip(np.searchsorted(wl, p, side="right") - 1, 0, wl.size - 2)
+            width = wl[i + 1] - wl[i]
+            frac = np.divide(p - wl[i], width, out=np.zeros_like(p), where=width > 0)
+            # Only the measured points next to a grid position enter the result.
+            first, last = int(i.min()), int(i.max()) + 2
+            weights[key] = (np.broadcast_to(i - first, (n, grid.size)), frac, first, last)
+        j, frac, first, last = weights[key]
+        sim = np.broadcast_to(T[first:last], (n, last - first)).copy()
+        if u.scale_percent:
+            sim *= 1 + rng.normal(0, u.scale_percent / 100, (n, 1))
+        if u.offset_percent:
+            sim += rng.normal(0, u.offset_percent / 100, (n, 1))
+        if u.noise_percent:
+            sim += rng.normal(0, u.noise_percent / 100, sim.shape)
+        lo = np.take_along_axis(sim, j, axis=1)
+        hi = np.take_along_axis(sim, j + 1, axis=1)
+        out[:, k] = lo + frac * (hi - lo)
+    return out
+
+
+def uncertainty(series: Series, results: pd.DataFrame, settings: Settings,
+                u: Uncertainty) -> pd.DataFrame:
+    """Standard uncertainty of the colour of every computed state, by Monte Carlo.
+
+    Each trial simulates a measurement of every state from its measured spectrum and ``u``,
+    resamples it onto the grid and computes colour exactly as :func:`compute` does.
+    ``u_*`` are the standard deviations of the trial values. For states compared with the
+    reference, ``u_dE00`` and the 95 % coverage interval ``dE00_low``-``dE00_high`` describe
+    the colour difference from the reference in the same trials (so the shared wavelength
+    shift acts on both). ΔE00 cannot be negative, so near zero its interval is not centred
+    on the value. ``same_state_dE00_95`` is the 95th percentile of ΔE00 between two
+    simulated measurements of the same state in one session: differences up to this size
+    are expected from the stated uncertainty alone.
+    """
+    ok = results[results["status"] == "ok"]
+    if ok.empty or not u.active:
+        return pd.DataFrame(columns=UNCERTAINTY_COLUMNS)
+    ids = list(ok["state_id"])
+    measured = []
+    for sid in ids:
+        m = series.measured[sid].sort_values("wavelength_nm", kind="stable")
+        measured.append((m["wavelength_nm"].to_numpy(float), m["T"].to_numpy(float)))
+    grid = settings.profile.wavelengths
+    rng = np.random.default_rng(u.seed)
+    chunk = max(1, _ELEMENTS_PER_CHUNK // (len(ids) * grid.size))
+    lab, Y, same = [], [], []
+    for start in range(0, u.trials, chunk):
+        n = min(chunk, u.trials - start)
+        shift = rng.normal(0, u.wavelength_nm, n) if u.wavelength_nm else np.zeros(n)
+        pair = []
+        for _ in range(2):
+            XYZ = spectra_to_XYZ(_draw(measured, grid, shift, u, rng), settings)
+            pair.append((XYZ_to_Lab(XYZ, settings), luminous_transmittance(XYZ)))
+        lab.append(pair[0][0])
+        Y.append(pair[0][1])
+        same.append(delta_E(pair[0][0], pair[1][0], "dE00"))
+    lab, Y, same = np.concatenate(lab), np.concatenate(Y), np.concatenate(same)
+
+    out = ok[["state_id", "sequence", "potential_V", "time_s", "cycle", "branch", "L*", "a*",
+              "b*", "luminous_T", "dE00"]].reset_index(drop=True)
+    for k, name in enumerate(("L*", "a*", "b*")):
+        out[f"u_{name}"] = lab[..., k].std(axis=0, ddof=1)
+    out["u_luminous_T"] = Y.std(axis=0, ddof=1)
+    out["same_state_dE00_95"] = np.percentile(same, 95, axis=0)
+    out["u_dE00"] = out["dE00_low"] = out["dE00_high"] = np.nan
+    reference = results["reference_state"].iloc[0]
+    notes = dict(zip(ok["state_id"], ok["note"]))
+    out["note"] = [notes.get(s, "") for s in out["state_id"]]
+    out.loc[out["state_id"] == reference, "note"] = "reference state"
+    compared = (out["dE00"].notna() & (out["state_id"] != reference)).to_numpy()
+    if compared.any():
+        r = ids.index(reference)
+        de = delta_E(lab[:, [r]], lab[:, compared], "dE00")
+        out.loc[compared, "u_dE00"] = de.std(axis=0, ddof=1)
+        out.loc[compared, "dE00_low"] = np.percentile(de, 2.5, axis=0)
+        out.loc[compared, "dE00_high"] = np.percentile(de, 97.5, axis=0)
+    return out[UNCERTAINTY_COLUMNS]
+
+
+def _state_limit(table: pd.DataFrame, states) -> float:
+    limit = table.set_index("state_id")["same_state_dE00_95"]
+    return float(max(limit.get(s, np.nan) for s in states))
+
+
+def uncertainty_summary(table: pd.DataFrame, u: Uncertainty | dict,
+                        pairs: pd.DataFrame | None = None,
+                        repeat: pd.DataFrame | None = None) -> dict | None:
+    """The size of the uncertainty over the series and which differences it could explain,
+    or None without an uncertainty table.
+
+    A forward/reverse pair, or a group of repeated scans, is ``within`` the measurement
+    uncertainty when its ΔE00 is no larger than the larger ``same_state_dE00_95`` of its
+    states, i.e. when two measurements of one unchanged state could differ as much. ``u`` is
+    the :class:`Uncertainty` used, or its ``to_dict()``.
+    """
+    if table.empty:
+        return None
+    worst = table.loc[table["same_state_dE00_95"].idxmax()]
+    summary = {**(u.to_dict() if isinstance(u, Uncertainty) else u), "states": int(len(table)),
+               "max_u_L*": float(table["u_L*"].max()),
+               "max_u_luminous_T": float(table["u_luminous_T"].max()),
+               "same_state_dE00_95_max": float(worst["same_state_dE00_95"]),
+               "same_state_dE00_95_state": worst["state_id"],
+               "same_state_dE00_95_median": float(table["same_state_dE00_95"].median())}
+    compared = table.dropna(subset=["u_dE00"])
+    if len(compared):
+        top = compared.loc[compared["u_dE00"].idxmax()]
+        summary.update({"max_u_dE00": float(top["u_dE00"]), "max_u_dE00_state": top["state_id"],
+                        "max_u_dE00_value": float(top["dE00"])})
+    if pairs is not None and pairs["dE00"].notna().any():
+        valid = pairs.dropna(subset=["dE00"])
+        limits = [_state_limit(table, (f, r)) for f, r in
+                  zip(valid["forward_state"], valid["reverse_state"])]
+        summary.update(pairs_judged=int(len(valid)),
+                       pairs_within=int((valid["dE00"].to_numpy() <= np.array(limits)).sum()))
+    if repeat is not None and repeat["max_dE00"].notna().any():
+        valid = repeat.dropna(subset=["max_dE00"])
+        limits = [_state_limit(table, s.split(";")) for s in valid["states"]]
+        summary.update(repeat_groups=int(len(valid)),
+                       repeat_within=int((valid["max_dE00"].to_numpy() <= np.array(limits)).sum()))
     return summary

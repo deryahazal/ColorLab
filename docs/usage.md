@@ -29,6 +29,7 @@ python -m colorlab analyze examples/hysteresis_scan.csv --compare c1_f03 c1_r07 
 python -m colorlab analyze examples/hysteresis_scan_360-830nm_1nm.csv --profile full --observer 10 --profile-check
 python -m colorlab analyze examples/hysteresis_scan_3cycles.csv --out results --report
 python -m colorlab analyze examples/same_at_550nm.csv --wavelength 550
+python -m colorlab analyze examples/hysteresis_scan_3cycles.csv --u-noise 0.2 --u-offset 0.1 --u-scale 0.3 --u-wavelength 0.2
 ```
 
 | Option | Meaning |
@@ -42,6 +43,12 @@ python -m colorlab analyze examples/same_at_550nm.csv --wavelength 550
 | `--tolerance-V` | potential tolerance for forward/reverse pairing and for repeats (default 0.001) |
 | `--wavelength NM` | wavelength for the single-wavelength contrast (default: where the transmittance changes most from the reference, see below) |
 | `--same-t PERCENT` | states within this many percentage points of T at that wavelength count as the same (default 1) |
+| `--u-noise PERCENT` | standard uncertainty of random noise, independent at every wavelength (percentage points of T) |
+| `--u-offset PERCENT` | standard uncertainty of an offset of a whole spectrum (percentage points of T) |
+| `--u-scale PERCENT` | standard uncertainty of a scale error of a whole spectrum (percent of T) |
+| `--u-wavelength NM` | standard uncertainty of the wavelength scale, the same for every spectrum |
+| `--mc-trials N` | Monte Carlo trials (default 10000) |
+| `--mc-seed N` | random seed (default 0); the same seed gives the same numbers |
 | `--out DIR` | write the result files below |
 | `--figures svg,pdf,png` | also write figures to `DIR/figures` |
 | `--report` | also write `DIR/report.html`, a single-file report (see below) |
@@ -57,6 +64,9 @@ Files written with `--out`:
   between cycles for every branch and potential (see below)
 - `single_wavelength.csv`: transmittance at one wavelength for every state compared with
   the reference, its change (`dT_percent`, `dA`) and the ΔE00 from the same reference
+- `uncertainty.csv`: with any `--u-` option, the standard uncertainty of L\*, a\*, b\* and
+  luminous transmittance for every state, the 95 % interval of ΔE00 from the reference
+  and `same_state_dE00_95` (see below)
 - `profile_check.csv`: with `--profile-check`
 - `issues.csv`: every data-quality decision, with the line in the input file
 - `settings.json`: illuminant, observer, grid, data sources, library versions and the
@@ -118,6 +128,47 @@ are included. The comparison is descriptive.
 `examples/same_at_550nm.csv` with `--wavelength 550` is the extreme case: every state has
 50 % T, and the first and last differ by ΔE00 = 18.8.
 
+## Measurement uncertainty
+
+A colour difference is only meaningful if it is larger than what the spectrophotometer
+itself can produce. ColorLab propagates the uncertainty of the measured transmittance to
+every colour value by a Monte Carlo method (JCGM 101:2008, the GUM Supplement 1). You give
+standard uncertainties; nothing is assumed, and with none given nothing is computed.
+
+| Component | Option (app field) | Acts on | Typical source |
+|---|---|---|---|
+| Noise | `--u-noise` (*Noise (%T)*) | every measured point on its own | detector noise |
+| Offset | `--u-offset` (*Offset (%T)*) | the whole spectrum, added | zero level, stray light |
+| Scale | `--u-scale` (*Scale (% of T)*) | the whole spectrum, multiplied | drift of the 100 % line between baseline and scan |
+| Wavelength | `--u-wavelength` (*Wavelength (nm)*) | the wavelength axis of every spectrum | wavelength calibration |
+
+Each value is a standard uncertainty (one standard deviation) with a normal distribution.
+Offset and scale are drawn anew for every spectrum, as for drift between scans; the
+wavelength shift is the same for all spectra of the series, as for one instrument. The
+split matters: noise that is independent at every wavelength largely averages out in the
+colour sums, while an offset or scale error that moves the whole spectrum does not (CIE
+198-SP2:2018). With 0.5 %T each, an offset gives several times the uncertainty in L\* that
+noise does.
+
+In every trial each measured spectrum is perturbed, resampled and turned into colour in
+exactly the same way as the measurement itself. The results (`uncertainty.csv`, report,
+app):
+
+- `u_L*`, `u_a*`, `u_b*`, `u_luminous_T`: standard deviations over the trials.
+- `dE00_low`, `dE00_high`: the 95 % interval of ΔE00 from the reference (2.5th to 97.5th
+  percentile). ΔE00 cannot be negative, so for small differences the interval is not
+  centred on the value.
+- `same_state_dE00_95`: two measurements of the same state are simulated in every trial;
+  95 % of the trials give a ΔE00 between them no larger than this. Differences below it
+  cannot be told apart from measurement uncertainty. The summary counts how many
+  forward/reverse pairs and groups of repeated scans stay within it.
+
+With repeated scans the hysteresis figure shows this limit as a dotted line next to the
+cycle-to-cycle variation. Only the stated components are included: sample position,
+non-uniformity of the film and the uncertainty of the stated values themselves are not.
+Results depend slightly on the seed; with 10000 trials the standard uncertainties of the
+three-cycle example agree within about 2 % between seeds.
+
 ## HTML report
 
 `--report` (or *Prepare report* in the app) writes one self-contained HTML file that is
@@ -128,7 +179,8 @@ written like the methods and results sections of a paper:
 2. **Colorimetric method**: the summation, illuminant and observer, white, CIELAB,
    CIEDE2000, chromaticity, dominant wavelength and luminous transmittance, with the
    standards they follow.
-3. **Results**: the coordinates of every state (Table 1), the figures, cycle-to-cycle variation,
+3. **Results**: the coordinates of every state (Table 1), the figures, the measurement
+   uncertainty (with the `--u-` options), cycle-to-cycle variation,
    forward vs reverse at equal potential, single wavelength and colour and, with
    `--profile-check`, the influence of the wavelength range.
 4. **Data quality**: every importer decision, with the line in the input file.

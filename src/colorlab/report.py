@@ -24,7 +24,7 @@ import pandas as pd
 
 from . import __version__
 from .analysis import (cycle_variation_summary, hysteresis_summary, same_transmittance_pairs,
-                       single_wavelength_summary)
+                       single_wavelength_summary, uncertainty_summary)
 from .core import ILLUMINANT_SOURCES, OBSERVER_10, Settings
 from .importer import UNREPORTED, Series
 
@@ -56,6 +56,15 @@ REFERENCES = {
            "concepts and associated terms (VIM)</i>, 3rd ed. Sèvres: BIPM. "
            '<a href="https://www.bipm.org/documents/20126/2071204/JCGM_200_2012.pdf">'
            "JCGM_200_2012.pdf</a>",
+    "jcgm101": "JCGM 101:2008. <i>Evaluation of measurement data - Supplement 1 to the "
+               "\"Guide to the expression of uncertainty in measurement\" - Propagation of "
+               "distributions using a Monte Carlo method.</i> Sèvres: BIPM. "
+               '<a href="https://doi.org/10.59161/JCGM101-2008">doi:10.59161/JCGM101-2008</a>',
+    "cie198sp2": "CIE (2018). <i>CIE 198-SP2:2018 Determination of measurement uncertainties in "
+                 "photometry - Supplement 2: Spectral measurements and derivative "
+                 "quantities.</i> Vienna: CIE. "
+                 '<a href="https://doi.org/10.25039/TR.198SP2.2018">'
+                 "doi:10.25039/TR.198SP2.2018</a>",
 }
 
 CSS = """
@@ -152,11 +161,12 @@ def _table(headers: list[str], rows: list[list[str]], caption: str,
 
 def _figures(series: Series, results: pd.DataFrame, settings: Settings,
              pairs: pd.DataFrame | None,
-             contrast: pd.DataFrame | None = None) -> dict[str, str] | None:
+             contrast: pd.DataFrame | None = None,
+             uncertainty: pd.DataFrame | None = None) -> dict[str, str] | None:
     """{name: data URI} for every applicable figure, or None without matplotlib."""
     try:
         from .figures import build_all, render
-        figures = build_all(series, results, settings, pairs, contrast)
+        figures = build_all(series, results, settings, pairs, contrast, uncertainty)
     except ImportError:
         return None
     return {name: "data:image/svg+xml;base64," + base64.b64encode(render(fig, "svg")).decode("ascii")
@@ -341,8 +351,40 @@ def _single_wavelength_method(summary: dict, given: bool) -> str:
         "threshold were left out of this comparison. The comparison is descriptive.</p>")
 
 
+def _uncertainty_method(summary: dict) -> str:
+    parts = [(summary["noise_percent"], "{v} percentage points of random noise, independent at "
+                                         "every measured wavelength"),
+             (summary["offset_percent"], "an offset of {v} percentage points of the whole "
+                                          "spectrum"),
+             (summary["scale_percent"], "a relative scale error of {v} % of the whole spectrum"),
+             (summary["wavelength_nm"], "a shift of {v} nm of the wavelength scale, common to "
+                                         "all spectra of the series")]
+    given = [t.format(v=_g(v)) for v, t in parts if v > 0]
+    listing = given[0] if len(given) == 1 else "; ".join(given[:-1]) + "; and " + given[-1]
+    return (
+        "<p>The uncertainty of the measured transmittance was propagated to the colour "
+        "coordinates by a Monte Carlo method, following JCGM 101:2008 [10]. The standard "
+        f"uncertainties stated for this analysis were {listing}; each was given a normal "
+        "distribution. Offset and scale were drawn anew for every spectrum, as for drift "
+        "between scans, while the wavelength shift was shared, as for the calibration of one "
+        "instrument. Keeping these components apart matters because errors that are "
+        "correlated across wavelengths do not average out in the colour sums [11]. In each of "
+        f"{summary['trials']:,} trials (random seed {summary['seed']}) every spectrum was "
+        "perturbed, resampled onto the grid and converted to colour exactly as above. Standard "
+        "uncertainties are the standard deviations of the trial values; for "
+        "Δ<i>E</i><sub>00</sub> from the reference the probabilistically symmetric 95 % "
+        "coverage interval is given, because a colour difference cannot be negative and its "
+        "distribution is skewed when it is small. To show which differences the measurement "
+        "can resolve, two measurements of the same state were also simulated in every trial; "
+        "the 95th percentile of Δ<i>E</i><sub>00</sub> between them is the difference that the "
+        "stated uncertainty alone produces. Only the stated components are included: "
+        "positioning of the sample, non-uniformity of the film and the uncertainty of the "
+        "stated values themselves are not.</p>")
+
+
 def _summary(results: pd.DataFrame, settings: Settings, pairs: pd.DataFrame | None,
-             series: Series, contrast_summary: dict | None = None) -> str:
+             series: Series, contrast_summary: dict | None = None,
+             u_summary: dict | None = None) -> str:
     ok = results[results["status"] == "ok"]
     n_total, n_ok = len(results), len(ok)
     if not n_ok:
@@ -381,6 +423,14 @@ def _summary(results: pd.DataFrame, settings: Settings, pairs: pd.DataFrame | No
                  f"nm (within {_g(contrast_summary['same_T_percent'])} percentage point"
                  f"{'s' if contrast_summary['same_T_percent'] != 1 else ''}) differ in colour by "
                  f"up to Δ<i>E</i><sub>00</sub> = {_num(contrast_summary['same_T_max_dE00'])}. ")
+    if u_summary:
+        text += ("From the stated measurement uncertainty alone, two measurements of the same "
+                 "state would differ by up to Δ<i>E</i><sub>00</sub> = "
+                 f"{_num(u_summary['same_state_dE00_95_max'])} (95th percentile)")
+        if "pairs_judged" in u_summary:
+            text += "; " + within_phrase(u_summary["pairs_within"], u_summary["pairs_judged"],
+                                          "forward/reverse differences")
+        text += ". "
     errors = n_total - n_ok
     warnings = sum(1 for i in series.issues if i.level == "warning")
     if errors or warnings:
@@ -430,7 +480,10 @@ def _coordinates_table(results: pd.DataFrame, settings: Settings, number: int) -
 
 
 def _hysteresis_part(pairs: pd.DataFrame, settings: Settings, counter: _Counter,
-                     figure_uri: str | None, tolerance_V: float) -> str:
+                     figure_uri: str | None, tolerance_V: float,
+                     with_uncertainty: int = 0, repeat_section: int = 2) -> str:
+    """``with_uncertainty`` and ``repeat_section`` are the numbers of the subsections of
+    Section 3 on measurement uncertainty (0 if absent) and cycle-to-cycle variation."""
     valid = pairs.dropna(subset=["dE00"])
     summary = hysteresis_summary(pairs)
     tau = "<i>τ</i><sub>v</sub>" if settings.is_tau_v else "<i>Y</i>"
@@ -448,7 +501,7 @@ def _hysteresis_part(pairs: pd.DataFrame, settings: Settings, counter: _Counter,
         if summary["judged"] == summary["pairs"]:
             text += (f"{summary['exceeding']} of the {summary['pairs']} differences exceed the "
                      "largest difference between repeated scans at the same potential "
-                     "(Section 3.2).")
+                     f"(Section 3.{repeat_section}).")
         elif summary["judged"]:
             text += (f"Repeated scans exist at {summary['judged']} of these potentials; there "
                      f"{summary['exceeding']} of the {summary['judged']} differences exceed the "
@@ -488,7 +541,11 @@ def _hysteresis_part(pairs: pd.DataFrame, settings: Settings, counter: _Counter,
                          "Δ<i>E</i><sub>00</sub> between reverse and forward states measured at "
                          "the same potential, one line per cycle."
                          + (" The grey area reaches the largest Δ<i>E</i><sub>00</sub> between "
-                            "repeated scans at each potential." if judged else ""),
+                            "repeated scans at each potential." if judged else "")
+                         + (" The dotted line is the Δ<i>E</i><sub>00</sub> that two "
+                            "measurements of one of the paired states reach from the measurement "
+                            "uncertainty alone (95th percentile, Section 3."
+                            f"{with_uncertainty})." if with_uncertainty else ""),
                          "Forward versus reverse colour difference against potential")
     return text + table + figure
 
@@ -590,6 +647,61 @@ def _single_wavelength_part(contrast: pd.DataFrame, results: pd.DataFrame, summa
     return "".join(html_parts)
 
 
+def within_phrase(within: int, total: int, what: str) -> str:
+    """How many of ``total`` items are within the same-state limit, in words."""
+    if within == 0:
+        return f"all {total} {what} are larger than that" if total > 1 else \
+            f"the {what.rstrip('s')} is larger than that"
+    if within == total:
+        return f"all {total} {what} are within that" if total > 1 else \
+            f"the {what.rstrip('s')} is within that"
+    return f"{within} of {total} {what} are within that, the others larger"
+
+
+def _uncertainty_part(table: pd.DataFrame, summary: dict, settings: Settings,
+                      counter: _Counter) -> str:
+    tau = "<i>τ</i><sub>v</sub>" if settings.is_tau_v else "<i>Y</i>/100"
+    text = (f"<p>Over the {summary['states']} states the standard uncertainty of <i>L</i>* was "
+            f"at most {_num(summary['max_u_L*'], 3)} and that of {tau} at most "
+            f"{_num(100 * summary['max_u_luminous_T'], 2)} percentage points. ")
+    if "max_u_dE00" in summary:
+        text += (f"The colour difference from the reference had a standard uncertainty of at "
+                 f"most {_num(summary['max_u_dE00'], 3)} (state "
+                 f"{_e(summary['max_u_dE00_state'])}, Δ<i>E</i><sub>00</sub> = "
+                 f"{_num(summary['max_u_dE00_value'])}). ")
+    text += ("Two measurements of the same state would differ by up to Δ<i>E</i><sub>00</sub> = "
+             f"{_num(summary['same_state_dE00_95_max'])} (95th percentile, state "
+             f"{_e(summary['same_state_dE00_95_state'])}; median over the states "
+             f"{_num(summary['same_state_dE00_95_median'])}). ")
+    if "pairs_judged" in summary:
+        text += (within_phrase(summary["pairs_within"], summary["pairs_judged"],
+                                "forward/reverse differences").capitalize()
+                 + " for their states; differences within it cannot be told apart from "
+                 "measurement uncertainty. ")
+    if "repeat_groups" in summary:
+        text += (within_phrase(summary["repeat_within"], summary["repeat_groups"],
+                                "groups of repeated scans").capitalize()
+                 + " in their largest difference between repeats; where a group is within it, "
+                 "the cycle-to-cycle variation is no larger than the measurement uncertainty. ")
+    text = text.strip() + "</p>"
+    rows = [[_e(r["state_id"]), _num(r["L*"]), _num(r["u_L*"], 3), _minus(_num(r["a*"])),
+             _num(r["u_a*"], 3), _minus(_num(r["b*"])), _num(r["u_b*"], 3),
+             _num(100 * r["luminous_T"], 2), _num(100 * r["u_luminous_T"], 3),
+             _num(r["dE00"]),
+             "-" if _isnan(r["dE00_low"]) else f"{_num(r['dE00_low'])} to {_num(r['dE00_high'])}",
+             _num(r["same_state_dE00_95"])] for _, r in table.iterrows()]
+    number = counter.next_table()
+    tau_head = "<i>τ</i><sub>v</sub>" if settings.is_tau_v else "<i>Y</i>"
+    return text + _table(
+        ["State", "<i>L</i>*", "<i>u</i>", "<i>a</i>*", "<i>u</i>", "<i>b</i>*", "<i>u</i>",
+         f"{tau_head} (%)", "<i>u</i> (%)", "Δ<i>E</i><sub>00</sub>", "95 % interval",
+         "Same state, 95th percentile"], rows,
+        f'<span class="label">Table {number}.</span> Colour coordinates with their standard '
+        "uncertainties <i>u</i>, the colour difference from the reference state with its 95 % "
+        "coverage interval, and the Δ<i>E</i><sub>00</sub> between two simulated measurements of "
+        "the same state that is not exceeded in 95 % of the trials.")
+
+
 def _profile_part(check: pd.DataFrame, settings: Settings, counter: _Counter) -> str:
     compared = check.dropna(subset=["dE00_full_vs_visible"])
     if compared.empty:
@@ -673,7 +785,7 @@ def _reproducibility_section(record: dict, settings: Settings) -> str:
     )
 
 
-def _limitations(repeats: bool = False) -> str:
+def _limitations(repeats: bool = False, uncertainty: bool = False) -> str:
     return (
         "<p>ColorLab is numerically verified: its CIEDE2000 implementation reproduces the 34 "
         "published test pairs of Sharma et al. [6], and its tristimulus values agree with an "
@@ -682,8 +794,10 @@ def _limitations(repeats: bool = False) -> str:
         "a real film, so the results above are computational and not experimentally validated. "
         "Colour differences describe differences between computed colours. "
         + ("Their cycle-to-cycle variation was estimated only from the repeated scans in "
-           "this file; "
-           "the uncertainty of the spectrophotometer itself (photometric accuracy, wavelength "
+           "this file. " if repeats else "")
+        + ("The measurement uncertainty in Section 3 rests on the standard uncertainties "
+           "stated for this analysis and is only as good as they are. " if uncertainty else
+           "The uncertainty of the spectrophotometer itself (photometric accuracy, wavelength "
            "scale) is not included. " if repeats else
            "They do not include the uncertainty of the spectral measurement, which was not "
            "assessed here. ") +
@@ -696,7 +810,7 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
                  record: dict, pairs: pd.DataFrame | None = None,
                  check: pd.DataFrame | None = None, repeat: pd.DataFrame | None = None,
                  contrast: pd.DataFrame | None = None, same_T_percent: float = 1.0,
-                 wavelength_given: bool = False,
+                 wavelength_given: bool = False, uncertainty: pd.DataFrame | None = None,
                  title: str | None = None, figures: bool = True,
                  generated: datetime | None = None, tolerance_V: float = 1e-3) -> str:
     """The report as an HTML string.
@@ -706,7 +820,9 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
     they were computed, and ``tolerance_V`` the potential tolerance they were built with.
     ``contrast`` is :func:`colorlab.analysis.single_wavelength` for the same results, with the
     threshold ``same_T_percent``; ``wavelength_given`` says whether its wavelength was chosen
-    by the user rather than found automatically. With
+    by the user rather than found automatically. ``uncertainty`` is
+    :func:`colorlab.analysis.uncertainty` for the same results; the settings it was computed
+    with must be in ``record["uncertainty"]``. With
     ``figures=False`` (or without matplotlib) the figures are left out. ``generated`` fixes
     the time stamp, e.g. for reproducible output in tests.
     """
@@ -717,9 +833,18 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
     any_colour = bool((results["status"] == "ok").any())
     contrast_summary = (single_wavelength_summary(contrast, results, same_T_percent)
                         if contrast is not None else None)
-    uris = (_figures(series, results, settings, pairs, contrast) if figures and any_colour
-            else None)
     has_pairs = pairs is not None and not pairs.empty
+    has_repeats = repeat is not None and cycle_variation_summary(repeat) is not None
+    u_summary = None
+    if uncertainty is not None and not uncertainty.empty:
+        if not record.get("uncertainty"):
+            raise ValueError("record has no uncertainty settings; pass uncertainty= to "
+                             "settings_record")
+        u_summary = uncertainty_summary(uncertainty, record["uncertainty"],
+                                        pairs if has_pairs else None,
+                                        repeat if has_repeats else None)
+    uris = (_figures(series, results, settings, pairs, contrast,
+                     uncertainty if u_summary else None) if figures and any_colour else None)
 
     results_html = ["<h3>3.1 Colour coordinates</h3>",
                     _coordinates_table(results, settings, counter.next_table())]
@@ -750,10 +875,16 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
     elif figures and any_colour:
         results_html.append('<p class="note">Figures were not included because matplotlib is not '
                             'installed (<code>python -m pip install "colorlab[figures]"</code>).</p>')
-    has_repeats = repeat is not None and cycle_variation_summary(repeat) is not None
     sub = 1
+    # The uncertainty section comes right after the coordinates, so its number is known.
+    u_sub = 2 if u_summary else 0
+    if u_summary:
+        sub += 1
+        results_html.append(f"<h3>3.{sub} Measurement uncertainty</h3>")
+        results_html.append(_uncertainty_part(uncertainty, u_summary, settings, counter))
     if has_repeats:
         sub += 1
+        repeat_sub = sub
         results_html.append(f"<h3>3.{sub} Cycle-to-cycle variation</h3>")
         results_html.append(_repeat_part(repeat, counter))
     if has_pairs:
@@ -761,7 +892,8 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
         results_html.append(f"<h3>3.{sub} Forward and reverse scans</h3>")
         results_html.append(_hysteresis_part(pairs, settings, counter,
                                              uris.get("hysteresis") if uris else None,
-                                             tolerance_V))
+                                             tolerance_V, u_sub,
+                                             repeat_sub if has_repeats else 0))
     if contrast_summary:
         sub += 1
         results_html.append(f"<h3>3.{sub} Single wavelength and colour</h3>")
@@ -773,9 +905,10 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
         results_html.append(f"<h3>3.{sub} Influence of the wavelength range</h3>")
         results_html.append(_profile_part(check, settings, counter))
 
+    cited = ["cie15", "iso11664-3", "iso11664-4", "iso11664-6", "luo2001", "sharma2005",
+             "iso9050", "colour", "vim"] + (["jcgm101", "cie198sp2"] if u_summary else [])
     references = "".join(f"<li>{REFERENCES[k].format(version=_e(record['settings']['colour_science_version']))}</li>"
-                         for k in ("cie15", "iso11664-3", "iso11664-4", "iso11664-6", "luo2001",
-                                   "sharma2005", "iso9050", "colour", "vim"))
+                         for k in cited)
     stamp = generated.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")  # locale-free
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -791,13 +924,14 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
 <h1>{_e(title)}</h1>
 <div class="meta">Report generated by ColorLab {_e(__version__)} on {stamp}.<br>
 {_e(settings.label())}; reference state {_e(record.get('reference_state') or '-')}.</div>
-<div class="abstract">{_summary(results, settings, pairs, series, contrast_summary)}</div>
+<div class="abstract">{_summary(results, settings, pairs, series, contrast_summary, u_summary)}</div>
 <h2>1. Data</h2>
 {_data_section(series, results, record)}
 <h2>2. Colorimetric method</h2>
 {_method_section(settings, (_repeat_method(tolerance_V) if has_repeats else '')
                  + (_single_wavelength_method(contrast_summary, wavelength_given)
-                    if contrast_summary else ''))}
+                    if contrast_summary else '')
+                 + (_uncertainty_method(u_summary) if u_summary else ''))}
 <h2>3. Results</h2>
 {''.join(results_html)}
 <h2>4. Data quality</h2>
@@ -805,7 +939,7 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
 <h2>5. Reproducibility</h2>
 {_reproducibility_section(record, settings)}
 <h2>6. Limitations</h2>
-{_limitations(has_repeats)}
+{_limitations(has_repeats, u_summary is not None)}
 <h2>References</h2>
 <ol class="refs">{references}</ol>
 </main>

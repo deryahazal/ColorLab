@@ -6,6 +6,16 @@ prepared for that release.
 
 ## Unreleased
 
+- Measurement uncertainty: standard uncertainties of the measured transmittance (noise
+  `--u-noise`, offset `--u-offset`, scale `--u-scale`, wavelength scale `--u-wavelength`)
+  are propagated to the colour by a Monte Carlo method (JCGM 101:2008; `--mc-trials`,
+  `--mc-seed`). `uncertainty.csv` gives the standard uncertainty of L\*, a\*, b\* and the
+  luminous transmittance of every state, the 95 % interval of ΔE00 from the reference, and
+  the ΔE00 that two measurements of the same state reach in 95 % of the trials. The summary
+  counts the forward/reverse differences and groups of repeated scans within that limit.
+  Shown in the command line output, the app, the hysteresis figure (dotted line), the report
+  (with references to JCGM 101:2008 and CIE 198-SP2:2018) and `settings.json`. Nothing is
+  computed unless uncertainties are given.
 - Single wavelength and colour: the transmittance at one wavelength (given with
   `--wavelength`, or where it changes most from the reference) for every state, its change
   in percentage points and in absorbance, next to ΔE00 (`single_wavelength.csv`). Pairs of

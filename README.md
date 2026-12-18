@@ -57,6 +57,11 @@ measured spectrum to a statement about colour explicit and repeatable.
   it gives the colour difference between them. Potentials are matched, never
   interpolated. If you scanned the film more than once, it also tells you whether that
   difference is larger than the difference from one cycle to the next.
+- **Tells you which differences the instrument can resolve.** Give the noise, offset,
+  scale and wavelength uncertainty of your spectrophotometer, and ColorLab carries them
+  through the colour calculation by Monte Carlo trials (JCGM 101:2008). You get the
+  uncertainty of every colour value and the ΔE00 that two measurements of the same state
+  can reach by chance, so you can see which differences are larger than that.
 - **Checks instead of guessing.** The unit of your values must be declared, spectra that
   do not cover the visible range get no colour, and every problem is reported with its
   line number in your file.
@@ -137,6 +142,7 @@ The full rules are in [docs/data_contract.md](docs/data_contract.md).
 | `hysteresis.csv` | Forward vs reverse scan at the same potential |
 | `cycle_variation.csv` | Differences from cycle to cycle on the same film |
 | `single_wavelength.csv` | Transmittance change at one wavelength next to ΔE00 |
+| `uncertainty.csv` | Uncertainty of every colour value, with `--u-noise` and the other `--u-` options |
 | `issues.csv` | Every data-quality decision, with the line in your file |
 | `settings.json` | Settings, data sources, software versions and the checksum of your file |
 | `figures/` | Publication figures, with `--figures` |
