@@ -359,9 +359,12 @@ def _spectra(df: pd.DataFrame, states: pd.DataFrame, quantity: str, profile: Pro
                 log.add("warning", "relative_above_one", f"transmittance relative to '{ref}' "
                         "exceeds 1; check the optical reference", sid, lines[high])
             else:
+                hint = ("; if the spectra were measured against something other than air, "
+                        "such as the film in its bleached state, give that optical reference"
+                        if ref == UNREPORTED else "")
                 log.add("error", "T_above_one", "absolute transmittance above 1 beyond instrument "
-                        "noise; check the unit (percent vs fraction) and the reference", sid,
-                        lines[high])
+                        f"noise; check the unit (percent vs fraction) and the reference{hint}",
+                        sid, lines[high])
         if relative:
             log.add("warning", "relative", f"transmittance is relative to '{ref}', not to air", sid)
         reason = coverage_problem(wl, profile)

@@ -4,6 +4,19 @@ The tool was developed intermittently over an extended period before its first
 public release; the public history of this repository begins with the code
 prepared for that release.
 
+## Unreleased
+
+Found by running the device spectra of Otaegui et al. (2025, doi:10.34810/DATA2132), recorded
+as absorbance against the bleached device:
+
+- When absolute transmittance above 1 is refused and no optical reference was given, the
+  message now says that spectra measured against something other than air (such as the
+  bleached film) need that optical reference. Before, it pointed only to the unit, and the
+  bleached state of such data was left out.
+- The command line prints a note when the default reference is not the first state of the
+  series because earlier states were not computed. Before, colour differences silently
+  started from a later, already coloured state.
+
 ## 0.2.0 (2026-12-18)
 
 - Switching time: for potential steps measured over time (`potential_V` and `time_s`), the
