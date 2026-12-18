@@ -33,7 +33,7 @@ State-level columns must have one value per state; contradictions are errors.
 | Identical duplicate rows | Merged, warning. |
 | Different values at the same wavelength | State not computed. |
 | Non-numeric value | Row left out and reported (this may open a gap). |
-| Absolute T < −0.01 or > 1.01 | State not computed (often a percent/fraction mix-up). Values are never clipped. |
+| Absolute T < −0.01 or > 1.01 | State not computed (often a percent/fraction mix-up, or spectra measured against the bleached film with no optical reference given). Values are never clipped. |
 | Relative T > 1 | Computed, with a warning to check the optical reference. |
 | Two states share a `sequence` | Both not computed. |
 | Different `optical_reference` or `geometry` from the reference state | No ΔE is produced. |

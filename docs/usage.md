@@ -39,7 +39,7 @@ python -m colorlab analyze examples/hysteresis_scan_3cycles.csv --u-noise 0.2 --
 | `--observer 2\|10` | CIE 1931 2° or CIE 1964 10° observer (default 2) |
 | `--profile visible\|full` | 380-780 nm / 5 nm (default) or 360-830 nm / 1 nm |
 | `--profile-check` | ΔE00 between the full and visible profile, state by state |
-| `--reference STATE` | reference state for ΔE (default: first computed state) |
+| `--reference STATE` | reference state for ΔE (default: first computed state; a note is printed when that is not the first state of the series) |
 | `--compare A B` | difference between two states |
 | `--tolerance-V` | potential tolerance for forward/reverse pairing and for repeats (default 0.001) |
 | `--wavelength NM` | wavelength for the single-wavelength contrast (default: where the transmittance changes most from the reference, see below) |

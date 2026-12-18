@@ -194,3 +194,48 @@ def test_line_numbers_survive_ragged_rows_and_quoted_line_breaks():
     reported = next(i for i in series.issues if i.code == "unit").rows
     assert list(reported) == [i + 1 for i, line in enumerate(lines) if ",s07," in line]
     assert len(series.computable) == 8
+
+
+def _bleached_baseline_table(path):
+    """Absorbance against the bleached film, as instruments export it: the bleached state
+    is a flat line slightly below zero (T just above 1), the coloured states absorb."""
+    wl = np.arange(380, 781, 5)
+    band = np.exp(-0.5 * ((wl - 535) / 40) ** 2)
+    columns = {"Wavelength (nm)": wl, "0 V": np.full(wl.size, -0.009),
+               "-1.5 V": 0.7 * band + 0.1, "-2 V": 1.0 * band + 0.15}
+    pd.DataFrame(columns).to_csv(path, index=False)
+    return path
+
+
+def test_above_one_without_optical_reference_points_to_it(tmp_path):
+    from colorlab.layouts import WideOptions, load_series
+    path = _bleached_baseline_table(tmp_path / "relative.csv")
+    options = WideOptions(layout="shared", unit="decadic", quantity="absorbance")
+    series = load_series(path, options=options)
+    message = next(i.message for i in series.issues if i.code == "T_above_one")
+    assert "give that optical reference" in message
+    assert "w001" not in series.computable
+    declared = WideOptions(layout="shared", unit="decadic", quantity="absorbance",
+                           metadata={"optical_reference": "film at 0 V"})
+    series = load_series(path, options=declared)
+    assert "w001" in series.computable
+    assert "relative_above_one" in codes(series, "w001")
+    air = WideOptions(layout="shared", unit="decadic", quantity="absorbance",
+                      metadata={"optical_reference": "air"})
+    message = next(i.message for i in load_series(path, options=air).issues
+                   if i.code == "T_above_one")
+    assert "give that optical reference" not in message
+
+
+def test_cli_notes_when_the_reference_is_not_the_first_state(tmp_path, capsys):
+    from colorlab.cli import main
+    path = _bleached_baseline_table(tmp_path / "relative.csv")
+    args = ["analyze", str(path), "--layout", "shared", "--unit", "decadic",
+            "--quantity", "absorbance"]
+    assert main(args) == 0
+    out = capsys.readouterr().out
+    assert "note: the reference is w002, the first computed state; w001 was not computed" in out
+    assert main(args + ["--optical-reference", "film at 0 V"]) == 0
+    assert "note: the reference" not in capsys.readouterr().out
+    assert main(args + ["--reference", "w003"]) == 0
+    assert "note: the reference" not in capsys.readouterr().out

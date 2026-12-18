@@ -84,6 +84,22 @@ def _print_uncertainty(table, s: dict) -> None:
               "more than that")
 
 
+def _print_reference_note(results, given: bool) -> None:
+    """Say so when the default reference is not the first state of the series, because the
+    states before it were not computed: colour differences then start from a later state."""
+    if given or results.empty:
+        return
+    reference = results["reference_state"].iloc[0]
+    first = results.sort_values("sequence")["state_id"].iloc[0]
+    if not reference or reference == first:
+        return
+    skipped = results.loc[results["sequence"] < results.loc[
+        results["state_id"] == reference, "sequence"].iloc[0], "state_id"].tolist()
+    print(f"note: the reference is {reference}, the first computed state; "
+          f"{', '.join(skipped)} {'was' if len(skipped) == 1 else 'were'} not computed, so "
+          "colour differences start from a later state (choose one with --reference)")
+
+
 def _print_switching(table, s: dict) -> None:
     print()
     print(f"switching time (t{100 * s['fraction']:g}: {100 * s['fraction']:g} % of the change "
@@ -207,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     columns = ["sequence", "state_id", "potential_V", "time_s", "branch", "status",
                "L*", "a*", "b*", "x", "y", "luminous_T", "dE00"]
     print(results[columns].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
+    _print_reference_note(results, given=args.reference is not None)
     for issue in series.issues:
         print(f"{issue.level}: [{issue.state_id or '-'}] {issue.message}", file=sys.stderr)
     pairs = hysteresis_pairs(results, args.tolerance_V)
