@@ -29,6 +29,7 @@ python -m colorlab analyze examples/hysteresis_scan.csv --compare c1_f03 c1_r07 
 python -m colorlab analyze examples/hysteresis_scan_360-830nm_1nm.csv --profile full --observer 10 --profile-check
 python -m colorlab analyze examples/hysteresis_scan_3cycles.csv --out results --report
 python -m colorlab analyze examples/same_at_550nm.csv --wavelength 550
+python -m colorlab analyze examples/switching_steps.csv --out results --report
 python -m colorlab analyze examples/hysteresis_scan_3cycles.csv --u-noise 0.2 --u-offset 0.1 --u-scale 0.3 --u-wavelength 0.2
 ```
 
@@ -43,6 +44,8 @@ python -m colorlab analyze examples/hysteresis_scan_3cycles.csv --u-noise 0.2 --
 | `--tolerance-V` | potential tolerance for forward/reverse pairing and for repeats (default 0.001) |
 | `--wavelength NM` | wavelength for the single-wavelength contrast (default: where the transmittance changes most from the reference, see below) |
 | `--same-t PERCENT` | states within this many percentage points of T at that wavelength count as the same (default 1) |
+| `--switch-fraction F` | fraction of the full change for the switching time (default 0.9, i.e. t90) |
+| `--settled-de DE00` | the colour counts as settled once it stays within this ΔE00 of the end of the step (default 1) |
 | `--u-noise PERCENT` | standard uncertainty of random noise, independent at every wavelength (percentage points of T) |
 | `--u-offset PERCENT` | standard uncertainty of an offset of a whole spectrum (percentage points of T) |
 | `--u-scale PERCENT` | standard uncertainty of a scale error of a whole spectrum (percent of T) |
@@ -64,6 +67,8 @@ Files written with `--out`:
   between cycles for every branch and potential (see below)
 - `single_wavelength.csv`: transmittance at one wavelength for every state compared with
   the reference, its change (`dT_percent`, `dA`) and the ΔE00 from the same reference
+- `switching.csv`: for potential steps measured over time, the switching times of every
+  step (see below); `switching_progress.csv`: the progress of every state of every step
 - `uncertainty.csv`: with any `--u-` option, the standard uncertainty of L\*, a\*, b\* and
   luminous transmittance for every state, the 95 % interval of ΔE00 from the reference
   and `same_state_dE00_95` (see below)
@@ -128,6 +133,42 @@ are included. The comparison is descriptive.
 `examples/same_at_550nm.csv` with `--wavelength 550` is the extreme case: every state has
 50 % T, and the first and last differ by ΔE00 = 18.8.
 
+## Switching time
+
+Switching speed is usually reported as t90, the time to reach 90 % of the full change in
+transmittance at one wavelength after a potential step. No standard fixes the threshold,
+the wavelength or the end points (Hassab et al., Sol. Energy Mater. Sol. Cells 185 (2018)
+54-60), so ColorLab states all three and gives the same time for the colour as well.
+
+- **Data.** States with both `potential_V` and `time_s`, in measurement order, recorded
+  while the potential is stepped (for example spectra every second during
+  chronoamperometry). `potential_V` is the applied potential of each spectrum, and the
+  first spectrum after a step should be taken at the moment of switching.
+- **Steps.** A step is a run of consecutive states at one potential, within one film,
+  replicate and cycle, that follows a state at another potential. A hold at the same
+  potential at the start of the next cycle is not a step.
+- **End points.** The change runs from the last state before the step to the last state
+  of the step. Times therefore depend on how long the potential was held; `dE00_last_interval`
+  (ΔE00 between the last two states) shows whether the film had stopped changing.
+- **Times** (`switching.csv`), counted from the first state of the step and interpolated
+  linearly between states:
+  - `t_T_s`: transmittance at the single wavelength (`--wavelength`, or where it changes
+    most, as in the single-wavelength section).
+  - `t_luminous_s`: luminous transmittance (τv for D65 and 2°).
+  - `t_dE00_s`: colour. Its progress is 1 - ΔE00(state, end) / ΔE00(start, end), so t90
+    is reached when the remaining colour difference is 10 % of the difference across the
+    step.
+  - `t_settled_s`: the time after which the colour stays within `--settled-de` (default
+    ΔE00 = 1) of the end state.
+- `direction` is *colouring* when the luminous transmittance falls and *bleaching* when it
+  rises. Medians per direction are printed and given in the report and the app.
+- **Figure** `switching`: progress of every step against time, for the three measures.
+
+In a step experiment the states at one potential follow the response of the film, so they
+are not used as repeats for the cycle-to-cycle variation, and figures plot states against
+time. `examples/switching_steps.csv` is a synthetic film with a fast species absorbing at
+650 nm and a slow one at 480 nm: t90 is 3.9 s at 645 nm but 14.8 s by colour when colouring.
+
 ## Measurement uncertainty
 
 A colour difference is only meaningful if it is larger than what the spectrophotometer
@@ -180,7 +221,7 @@ written like the methods and results sections of a paper:
    CIEDE2000, chromaticity, dominant wavelength and luminous transmittance, with the
    standards they follow.
 3. **Results**: the coordinates of every state (Table 1), the figures, the measurement
-   uncertainty (with the `--u-` options), cycle-to-cycle variation,
+   uncertainty (with the `--u-` options), switching time, cycle-to-cycle variation,
    forward vs reverse at equal potential, single wavelength and colour and, with
    `--profile-check`, the influence of the wavelength range.
 4. **Data quality**: every importer decision, with the line in the input file.

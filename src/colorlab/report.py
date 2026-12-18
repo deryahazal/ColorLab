@@ -24,7 +24,8 @@ import pandas as pd
 
 from . import __version__
 from .analysis import (cycle_variation_summary, hysteresis_summary, same_transmittance_pairs,
-                       single_wavelength_summary, uncertainty_summary)
+                       experiment_axis, single_wavelength_summary, switching_summary,
+                       uncertainty_summary)
 from .core import ILLUMINANT_SOURCES, OBSERVER_10, Settings
 from .importer import UNREPORTED, Series
 
@@ -65,6 +66,11 @@ REFERENCES = {
                  "quantities.</i> Vienna: CIE. "
                  '<a href="https://doi.org/10.25039/TR.198SP2.2018">'
                  "doi:10.25039/TR.198SP2.2018</a>",
+    "hassab2018": "Hassab, S., Shen, D. E., Österholm, A. M. et al. (2018). A new standard "
+                  "method to calculate electrochromic switching time. "
+                  "<i>Solar Energy Materials and Solar Cells</i>, 185, 54-60. "
+                  '<a href="https://doi.org/10.1016/j.solmat.2018.04.031">'
+                  "doi:10.1016/j.solmat.2018.04.031</a>",
 }
 
 CSS = """
@@ -140,10 +146,7 @@ def _g(value) -> str:
 
 def _axis(results: pd.DataFrame) -> str | None:
     """The independent variable of the series: potential, time, or none."""
-    for column in ("potential_V", "time_s"):
-        if results[column].notna().all():
-            return column
-    return None
+    return experiment_axis(results)
 
 
 def _table(headers: list[str], rows: list[list[str]], caption: str,
@@ -162,11 +165,13 @@ def _table(headers: list[str], rows: list[list[str]], caption: str,
 def _figures(series: Series, results: pd.DataFrame, settings: Settings,
              pairs: pd.DataFrame | None,
              contrast: pd.DataFrame | None = None,
-             uncertainty: pd.DataFrame | None = None) -> dict[str, str] | None:
+             uncertainty: pd.DataFrame | None = None, progress: pd.DataFrame | None = None,
+             fraction: float = 0.9) -> dict[str, str] | None:
     """{name: data URI} for every applicable figure, or None without matplotlib."""
     try:
         from .figures import build_all, render
-        figures = build_all(series, results, settings, pairs, contrast, uncertainty)
+        figures = build_all(series, results, settings, pairs, contrast, uncertainty, progress,
+                            fraction)
     except ImportError:
         return None
     return {name: "data:image/svg+xml;base64," + base64.b64encode(render(fig, "svg")).decode("ascii")
@@ -351,7 +356,7 @@ def _single_wavelength_method(summary: dict, given: bool) -> str:
         "threshold were left out of this comparison. The comparison is descriptive.</p>")
 
 
-def _uncertainty_method(summary: dict) -> str:
+def _uncertainty_method(summary: dict, refs: dict[str, int]) -> str:
     parts = [(summary["noise_percent"], "{v} percentage points of random noise, independent at "
                                          "every measured wavelength"),
              (summary["offset_percent"], "an offset of {v} percentage points of the whole "
@@ -363,12 +368,14 @@ def _uncertainty_method(summary: dict) -> str:
     listing = given[0] if len(given) == 1 else "; ".join(given[:-1]) + "; and " + given[-1]
     return (
         "<p>The uncertainty of the measured transmittance was propagated to the colour "
-        "coordinates by a Monte Carlo method, following JCGM 101:2008 [10]. The standard "
+        f"coordinates by a Monte Carlo method, following JCGM 101:2008 [{refs['jcgm101']}]. "
+        "The standard "
         f"uncertainties stated for this analysis were {listing}; each was given a normal "
         "distribution. Offset and scale were drawn anew for every spectrum, as for drift "
         "between scans, while the wavelength shift was shared, as for the calibration of one "
         "instrument. Keeping these components apart matters because errors that are "
-        "correlated across wavelengths do not average out in the colour sums [11]. In each of "
+        "correlated across wavelengths do not average out in the colour sums "
+        f"[{refs['cie198sp2']}]. In each of "
         f"{summary['trials']:,} trials (random seed {summary['seed']}) every spectrum was "
         "perturbed, resampled onto the grid and converted to colour exactly as above. Standard "
         "uncertainties are the standard deviations of the trial values; for "
@@ -382,9 +389,34 @@ def _uncertainty_method(summary: dict) -> str:
         "stated values themselves are not.</p>")
 
 
+def _switching_method(summary: dict, settings: Settings, refs: dict[str, int]) -> str:
+    pct = _g(100 * summary["fraction"])
+    tau = "<i>τ</i><sub>v</sub>" if settings.is_tau_v else "<i>Y</i>/100"
+    wl = ("" if _isnan(summary["wavelength_nm"]) else
+          f"the transmittance at {_g(summary['wavelength_nm'])} nm (the single wavelength "
+          "above), ")
+    return (
+        "<p>Switching times were evaluated for every potential step. A step is a run of "
+        "consecutive states at one potential, within one film, replicate and cycle, that "
+        "follows a state at another potential; time was counted from the first state of the "
+        "step, which is taken to be recorded at the moment of switching. The full change of a "
+        "step runs from the last state before it to its last state, so the times are relative "
+        "to how long the potential was held. Because no standard fixes the threshold, the "
+        f"wavelength or these end points [{refs['hassab2018']}], all three are stated here. "
+        f"The time to reach {pct} % of the full change (<i>t</i><sub>{pct}</sub>) was "
+        f"determined, by linear interpolation between states, for {wl}for {tau} and for the "
+        "colour. Progress in colour was taken as 1 − Δ<i>E</i><sub>00</sub>(state, end) / "
+        "Δ<i>E</i><sub>00</sub>(start, end), so it reaches the threshold when the remaining "
+        f"colour difference has fallen to {_g(100 - 100 * summary['fraction'])} % of the "
+        "difference across the step. In addition, the colour was taken to have settled when "
+        "it stayed within Δ<i>E</i><sub>00</sub> = "
+        f"{_g(summary['settled_dE00'])} of the end state. Steps in which {tau} falls are "
+        "called colouring, those in which it rises bleaching.</p>")
+
+
 def _summary(results: pd.DataFrame, settings: Settings, pairs: pd.DataFrame | None,
              series: Series, contrast_summary: dict | None = None,
-             u_summary: dict | None = None) -> str:
+             u_summary: dict | None = None, switch_summary: dict | None = None) -> str:
     ok = results[results["status"] == "ok"]
     n_total, n_ok = len(results), len(ok)
     if not n_ok:
@@ -431,6 +463,16 @@ def _summary(results: pd.DataFrame, settings: Settings, pairs: pd.DataFrame | No
             text += "; " + within_phrase(u_summary["pairs_within"], u_summary["pairs_judged"],
                                           "forward/reverse differences")
         text += ". "
+    if switch_summary:
+        pct = _g(100 * switch_summary["fraction"])
+        for direction in ("colouring", "bleaching"):
+            d = switch_summary.get(direction)
+            if d:
+                text += (f"After a {direction} step, the colour reached {pct} % of its change "
+                         f"in {_num(d['t_dE00_s'], 1)} s"
+                         + (f", the transmittance at {_g(switch_summary['wavelength_nm'])} nm "
+                            f"in {_num(d['t_T_s'], 1)} s" if not _isnan(d["t_T_s"]) else "")
+                         + f" (median of {d['steps']}). ")
     errors = n_total - n_ok
     warnings = sum(1 for i in series.issues if i.level == "warning")
     if errors or warnings:
@@ -447,8 +489,9 @@ def _coordinates_table(results: pd.DataFrame, settings: Settings, number: int) -
     has_branch = (results["branch"] != UNREPORTED).any()
     tau = "<i>τ</i><sub>v</sub> (%)" if settings.is_tau_v else "<i>Y</i> (%)"
     headers = ["No.", "State"]
-    if axis:
-        headers.append("<i>E</i> (V)" if axis == "potential_V" else "<i>t</i> (s)")
+    columns = (["time_s", "potential_V"] if axis == "time_s" and results["potential_V"].notna().any()
+               else [axis] if axis else [])
+    headers += ["<i>E</i> (V)" if c == "potential_V" else "<i>t</i> (s)" for c in columns]
     if has_branch:
         headers.append("Branch")
     headers += ["", "<i>L</i>*", "<i>a</i>*", "<i>b</i>*", "<i>x</i>", "<i>y</i>", tau,
@@ -456,8 +499,7 @@ def _coordinates_table(results: pd.DataFrame, settings: Settings, number: int) -
     rows = []
     for _, r in results.iterrows():
         row = [_g(r["sequence"]), _e(r["state_id"])]
-        if axis:
-            row.append(_g(r[axis]))
+        row += [_g(r[c]) for c in columns]
         if has_branch:
             row.append("" if r["branch"] == UNREPORTED else _e(r["branch"]))
         if r["status"] == "ok":
@@ -647,6 +689,69 @@ def _single_wavelength_part(contrast: pd.DataFrame, results: pd.DataFrame, summa
     return "".join(html_parts)
 
 
+def _switching_part(table: pd.DataFrame, summary: dict, settings: Settings,
+                    counter: _Counter, figure_uri: str | None) -> str:
+    pct = _g(100 * summary["fraction"])
+    tau = "<i>τ</i><sub>v</sub>" if settings.is_tau_v else "<i>Y</i>"
+    has_T = not _isnan(summary["wavelength_nm"])
+    parts = []
+    for direction in ("colouring", "bleaching"):
+        d = summary.get(direction)
+        if not d:
+            continue
+        text = (f"For {direction} ({d['steps']} step{'s' if d['steps'] != 1 else ''}, "
+                f"medians) <i>t</i><sub>{pct}</sub> was ")
+        values = ([f"{_num(d['t_T_s'], 1)} s at {_g(summary['wavelength_nm'])} nm"]
+                  if has_T else [])
+        values += [f"{_num(d['t_luminous_s'], 1)} s by {tau}",
+                   f"{_num(d['t_dE00_s'], 1)} s by colour"]
+        text += ", ".join(values[:-1]) + " and " + values[-1]
+        text += (f"; the colour stayed within Δ<i>E</i><sub>00</sub> = "
+                 f"{_g(summary['settled_dE00'])} of the end state after "
+                 f"{_num(d['t_settled_s'], 1)} s.")
+        if "max_colour_lag_s" in d and d["max_colour_lag_s"] > 0:
+            text += (f" In the slowest case the colour lagged {_num(d['max_colour_lag_s'], 1)} s "
+                     "behind the single wavelength.")
+        parts.append(text)
+    html_parts = ["<p>" + " ".join(parts) + "</p>"]
+    rows = [[_e(r["cycle"]), f"{_g(r['from_potential_V'])} → {_g(r['potential_V'])}",
+             _e(r["direction"]), _g(r["t_start_s"]), _num(r["dE00_step"]),
+             _signed(100 * r["d_luminous_T"], 1)]
+            + ([_signed(r["dT_percent"], 1), _num(r["t_T_s"], 1)] if has_T else [])
+            + [_num(r["t_luminous_s"], 1), _num(r["t_dE00_s"], 1), _num(r["t_settled_s"], 1),
+               _num(r["dE00_last_interval"])] for _, r in table.iterrows()]
+    sub = f"<sub>{pct}</sub>"
+    headers = (["Cycle", "<i>E</i> (V)", "Direction", "Start (s)", "Δ<i>E</i><sub>00</sub>",
+                f"Δ{tau} (%)"]
+               + ([f"Δ<i>T</i><sub>{_g(summary['wavelength_nm'])}</sub> (%)",
+                   f"<i>t</i>{sub}, <i>T</i> (s)"] if has_T else [])
+               + [f"<i>t</i>{sub}, {tau} (s)", f"<i>t</i>{sub}, colour (s)", "Settled (s)",
+                  "Last Δ<i>E</i><sub>00</sub>"])
+    number = counter.next_table()
+    html_parts.append(_table(
+        headers, rows,
+        f'<span class="label">Table {number}.</span> Potential steps and their switching times. '
+        "Δ values run from the last state before the step to the last state of the step; "
+        "Settled: time after which the colour stays within Δ<i>E</i><sub>00</sub> = "
+        f"{_g(summary['settled_dE00'])} of the end state; Last Δ<i>E</i><sub>00</sub>: between "
+        "the last two states of the step, a check that the end state was steady.",
+        text_columns=(0, 1, 2)))
+    notes = [n for n in table["note"] if n]
+    if notes:
+        html_parts.append("".join(f'<p class="note">Note: {_e(n)}</p>'
+                                  for n in dict.fromkeys(notes)))
+    if figure_uri:
+        html_parts.append(_figure(
+            figure_uri, counter.next_figure(),
+            "Progress of every potential step towards its end state against the time since "
+            "the step" + (f": transmittance at {_g(summary['wavelength_nm'])} nm, " if has_T
+                          else ": ")
+            + f"{tau} and colour. The dotted line marks {pct} %; where a curve crosses it is "
+            "the switching time of that measure.",
+            "Switching progress against time"))
+    return "".join(html_parts)
+
+
 def within_phrase(within: int, total: int, what: str) -> str:
     """How many of ``total`` items are within the same-state limit, in words."""
     if within == 0:
@@ -811,6 +916,8 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
                  check: pd.DataFrame | None = None, repeat: pd.DataFrame | None = None,
                  contrast: pd.DataFrame | None = None, same_T_percent: float = 1.0,
                  wavelength_given: bool = False, uncertainty: pd.DataFrame | None = None,
+                 switching: pd.DataFrame | None = None, progress: pd.DataFrame | None = None,
+                 switch_fraction: float = 0.9, settled_dE00: float = 1.0,
                  title: str | None = None, figures: bool = True,
                  generated: datetime | None = None, tolerance_V: float = 1e-3) -> str:
     """The report as an HTML string.
@@ -822,7 +929,9 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
     threshold ``same_T_percent``; ``wavelength_given`` says whether its wavelength was chosen
     by the user rather than found automatically. ``uncertainty`` is
     :func:`colorlab.analysis.uncertainty` for the same results; the settings it was computed
-    with must be in ``record["uncertainty"]``. With
+    with must be in ``record["uncertainty"]``. ``switching`` and ``progress`` are
+    :func:`colorlab.analysis.switching` and :func:`colorlab.analysis.switching_progress`,
+    computed with ``switch_fraction`` and ``settled_dE00``. With
     ``figures=False`` (or without matplotlib) the figures are left out. ``generated`` fixes
     the time stamp, e.g. for reproducible output in tests.
     """
@@ -843,8 +952,16 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
         u_summary = uncertainty_summary(uncertainty, record["uncertainty"],
                                         pairs if has_pairs else None,
                                         repeat if has_repeats else None)
+    switch_summary = (switching_summary(switching, switch_fraction, settled_dE00)
+                      if switching is not None else None)
     uris = (_figures(series, results, settings, pairs, contrast,
-                     uncertainty if u_summary else None) if figures and any_colour else None)
+                     uncertainty if u_summary else None,
+                     progress if switch_summary else None, switch_fraction)
+            if figures and any_colour else None)
+    cited = ["cie15", "iso11664-3", "iso11664-4", "iso11664-6", "luo2001", "sharma2005",
+             "iso9050", "colour", "vim"] + (["jcgm101", "cie198sp2"] if u_summary else []) \
+        + (["hassab2018"] if switch_summary else [])
+    refs = {k: i + 1 for i, k in enumerate(cited)}
 
     results_html = ["<h3>3.1 Colour coordinates</h3>",
                     _coordinates_table(results, settings, counter.next_table())]
@@ -894,6 +1011,11 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
                                              uris.get("hysteresis") if uris else None,
                                              tolerance_V, u_sub,
                                              repeat_sub if has_repeats else 0))
+    if switch_summary:
+        sub += 1
+        results_html.append(f"<h3>3.{sub} Switching time</h3>")
+        results_html.append(_switching_part(switching, switch_summary, settings, counter,
+                                            uris.get("switching") if uris else None))
     if contrast_summary:
         sub += 1
         results_html.append(f"<h3>3.{sub} Single wavelength and colour</h3>")
@@ -905,8 +1027,6 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
         results_html.append(f"<h3>3.{sub} Influence of the wavelength range</h3>")
         results_html.append(_profile_part(check, settings, counter))
 
-    cited = ["cie15", "iso11664-3", "iso11664-4", "iso11664-6", "luo2001", "sharma2005",
-             "iso9050", "colour", "vim"] + (["jcgm101", "cie198sp2"] if u_summary else [])
     references = "".join(f"<li>{REFERENCES[k].format(version=_e(record['settings']['colour_science_version']))}</li>"
                          for k in cited)
     stamp = generated.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")  # locale-free
@@ -924,14 +1044,16 @@ def build_report(series: Series, settings: Settings, results: pd.DataFrame, *,
 <h1>{_e(title)}</h1>
 <div class="meta">Report generated by ColorLab {_e(__version__)} on {stamp}.<br>
 {_e(settings.label())}; reference state {_e(record.get('reference_state') or '-')}.</div>
-<div class="abstract">{_summary(results, settings, pairs, series, contrast_summary, u_summary)}</div>
+<div class="abstract">{_summary(results, settings, pairs, series, contrast_summary, u_summary,
+                                switch_summary)}</div>
 <h2>1. Data</h2>
 {_data_section(series, results, record)}
 <h2>2. Colorimetric method</h2>
 {_method_section(settings, (_repeat_method(tolerance_V) if has_repeats else '')
                  + (_single_wavelength_method(contrast_summary, wavelength_given)
                     if contrast_summary else '')
-                 + (_uncertainty_method(u_summary) if u_summary else ''))}
+                 + (_switching_method(switch_summary, settings, refs) if switch_summary else '')
+                 + (_uncertainty_method(u_summary, refs) if u_summary else ''))}
 <h2>3. Results</h2>
 {''.join(results_html)}
 <h2>4. Data quality</h2>

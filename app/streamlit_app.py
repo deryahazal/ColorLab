@@ -14,10 +14,11 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from colorlab.analysis import (Uncertainty, compare, compute, contrast_wavelength,
-                               cycle_variation, cycle_variation_summary, hysteresis_pairs,
-                               hysteresis_summary, profile_check, same_transmittance_pairs,
-                               single_wavelength, single_wavelength_summary, uncertainty,
-                               uncertainty_summary)
+                               cycle_variation, cycle_variation_summary, experiment_axis,
+                               hysteresis_pairs, hysteresis_summary, profile_check,
+                               same_transmittance_pairs, single_wavelength,
+                               single_wavelength_summary, switching, switching_progress,
+                               switching_summary, uncertainty, uncertainty_summary)
 from colorlab.core import ILLUMINANTS, OBSERVERS, PROFILES, Settings, spectral_locus, white_xy
 from colorlab.export import settings_record
 from colorlab.figures import FORMATS, build_all, render
@@ -219,13 +220,14 @@ xy.update_yaxes(range=[centre[1] - half, centre[1] + half])
 tab_xy.plotly_chart(plot_style(xy, "x", "y", square=True), width="stretch", theme=None)
 
 lightness = go.Figure()
-x_axis = "potential_V" if results["potential_V"].notna().all() else "sequence"
+x_axis = experiment_axis(results) or "sequence"
 lightness.add_scatter(x=results[x_axis], y=results["L*"], mode="lines+markers", text=order,
                       hoverinfo="text+y", line=dict(color="black", width=1.5), name="L*")
 lightness.add_scatter(x=results[x_axis], y=100 * results["luminous_T"], mode="lines+markers",
                       text=order, hoverinfo="text+y", yaxis="y2",
                       line=dict(color="#777", width=1.5, dash="dash"), name=tau_name)
-plot_style(lightness, "Potential (V)" if x_axis == "potential_V" else "Measurement order", "L*")
+plot_style(lightness, {"potential_V": "Potential (V)", "time_s": "Time (s)"}.get(
+    x_axis, "Measurement order"), "L*")
 lightness.update_layout(showlegend=True, legend=dict(x=0.99, xanchor="right", y=0.99),
                         yaxis2=dict(title=tau_name, overlaying="y", side="right"),
                         margin=dict(r=60))
@@ -356,6 +358,63 @@ else:
                 top["ΔE00"] = top["ΔE00"].map(number)
                 plain_table(top)
 
+# Switching time
+steps, progress, switch_summary, fraction, settled = pd.DataFrame(), None, None, 0.9, 1.0
+switch_nm = float(contrast["wavelength_nm"].iloc[0]) if len(contrast) else None
+steps = switching(series, results, switch_nm)
+if len(steps):
+    st.header("Switching time")
+    left, right = st.columns(2)
+    fraction = left.number_input("Fraction of the full change (%)", min_value=50.0,
+                                 max_value=99.0, value=90.0, step=5.0, format="%g",
+                                 key="sw_fraction") / 100
+    settled = right.number_input("Colour settled within ΔE00", min_value=0.1, max_value=10.0,
+                                 value=1.0, step=0.1, format="%g", key="sw_settled")
+    steps = switching(series, results, switch_nm, fraction, settled)
+    progress = switching_progress(series, results, switch_nm)
+    switch_summary = switching_summary(steps, fraction, settled)
+    pct = f"{100 * fraction:g}"
+    text = (f"Time to reach {pct} % of the change from the last state before each potential "
+            "step to the last state of the step, counted from the first state of the step. "
+            "No standard fixes the threshold, wavelength or end points, so they are stated.")
+    for direction in ("colouring", "bleaching"):
+        d = (switch_summary or {}).get(direction)
+        if d:
+            text += (f" {direction.capitalize()} (median of {d['steps']}): "
+                     + (f"{d['t_T_s']:.1f} s at {switch_nm:g} nm, " if switch_nm else "")
+                     + f"{d['t_luminous_s']:.1f} s by {tau_name.split(' ')[0]}, "
+                     f"{d['t_dE00_s']:.1f} s by colour; within ΔE00 = {settled:g} of the end "
+                     f"after {d['t_settled_s']:.1f} s.")
+    st.markdown(text)
+    curves = go.Figure()
+    for column, label, colour, dash in (("progress_T", f"T at {switch_nm:g} nm" if switch_nm
+                                         else "T", "#1a4f8a", "solid"),
+                                        ("progress_luminous", tau_name.split(" ")[0], "#b07a1f",
+                                         "dash"),
+                                        ("progress_dE00", "colour", "#11625f", "solid")):
+        for k, (step_no, step) in enumerate(progress.groupby("step", sort=False)):
+            name = f"{label}, step {step_no} ({step['direction'].iloc[0]})"
+            curves.add_scatter(x=step["t_s"], y=100 * step[column], mode="lines", name=label,
+                               legendgroup=label, showlegend=k == 0, hovertext=name,
+                               hoverinfo="text+x+y", line=dict(color=colour, dash=dash, width=1.5))
+    curves.add_hline(y=100 * fraction, line=dict(color="#999", dash="dot", width=1))
+    plot_style(curves, "Time since the potential step (s)", "Progress (%)")
+    curves.update_layout(showlegend=True, legend=dict(x=0.99, xanchor="right", y=0.05,
+                                                     yanchor="bottom"))
+    st.plotly_chart(curves, width="stretch", theme=None)
+    with st.expander(f"Every step ({len(steps)})"):
+        shown = steps[["cycle", "from_potential_V", "potential_V", "direction", "t_T_s",
+                       "t_luminous_s", "t_dE00_s", "t_settled_s", "dE00_last_interval"]].copy()
+        shown.insert(1, "Step", [f"{a:g} → {b:g} V" for a, b in
+                                 zip(shown.pop("from_potential_V"), shown.pop("potential_V"))])
+        shown.columns = ["Cycle", "Step", "Direction", f"t{pct} T (s)",
+                         f"t{pct} {tau_name.split(' ')[0]} (s)", f"t{pct} colour (s)",
+                         "Settled (s)", "Last ΔE00"]
+        for column in shown.columns[3:]:
+            shown[column] = shown[column].map(
+                lambda v, digits=1 if "(s)" in column else 2: number(v, digits))
+        plain_table(shown)
+
 # Measurement uncertainty
 st.header("Measurement uncertainty")
 
@@ -460,7 +519,7 @@ record = settings_record(series, settings, results, input_bytes=raw,
                          uncertainty=u_given.to_dict() if u_given.active else None)
 record["input"]["file"] = name
 st.subheader("Download")
-d1, d2, d3, d4, d5 = st.columns(5)
+d1, d2, d3, d4, d5, d6 = st.columns(6)
 d1.download_button("coordinates.csv", results.to_csv(index=False, float_format="%.6f"),
                    file_name="coordinates.csv", mime="text/csv")
 d2.download_button("settings.json", json.dumps(record, indent=2, default=str),
@@ -471,8 +530,11 @@ if not contrast.empty:
 if u_table is not None:
     d4.download_button("uncertainty.csv", u_table.to_csv(index=False, float_format="%.6f"),
                        file_name="uncertainty.csv", mime="text/csv")
+if len(steps):
+    d5.download_button("switching.csv", steps.to_csv(index=False, float_format="%.6f"),
+                       file_name="switching.csv", mime="text/csv")
 if options:
-    d5.download_button("series_long.csv",
+    d6.download_button("series_long.csv",
                        wide_to_long(read_table(raw, name), options).to_csv(index=False),
                        file_name="series_long.csv", mime="text/csv")
 
@@ -481,7 +543,8 @@ if st.button("Prepare report", key="report_on"):
     report = build_report(series, settings, results, record=record, pairs=pairs, check=check,
                           repeat=repeat, contrast=contrast if not contrast.empty else None,
                           same_T_percent=same_t, wavelength_given=wavelength_given,
-                          uncertainty=u_table)
+                          uncertainty=u_table, switching=steps if len(steps) else None,
+                          progress=progress, switch_fraction=fraction, settled_dE00=settled)
     st.download_button("report.html", report, file_name="colorlab_report.html",
                        mime="text/html")
 
@@ -490,7 +553,7 @@ if st.button("Prepare figures", key="fig_on"):
     try:
         rendered = {n: render(f, fmt) for n, f in build_all(
             series, results, settings, pairs, contrast if not contrast.empty else None,
-            u_table).items()}
+            u_table, progress, fraction).items()}
     except ImportError as error:
         st.error(str(error))
         rendered = {}

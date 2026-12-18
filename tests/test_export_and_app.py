@@ -48,7 +48,7 @@ def test_cli_analyze(tmp_path, capsys):
 def test_committed_examples_are_current(tmp_path):
     write_examples(tmp_path)
     generated = list(tmp_path.rglob("*.csv"))
-    assert len(generated) == 7
+    assert len(generated) == 8
     for path in generated:
         name = path.relative_to(tmp_path).as_posix()
         committed = ROOT / "examples" / name

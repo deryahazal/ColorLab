@@ -12,7 +12,7 @@ even when the potential repeats (forward and reverse scan) or the time axis rest
 | `wavelength_nm` | yes | Numeric wavelength. Rows may be in any order. |
 | `transmittance` *or* `absorbance` | exactly one | The measured value. |
 | `unit` | yes | `percent` or `fraction` for transmittance; `decadic` for absorbance (A = −log10(I/I0)). Never inferred. |
-| `potential_V` / `time_s` | at least one | Experiment axis. |
+| `potential_V` / `time_s` | at least one | Experiment axis. With both, a change of `potential_V` over time is a potential step and gets a switching time ([usage.md](usage.md#switching-time)). |
 | `potential_reference` | no | e.g. `Ag/AgCl`, or `cell voltage`. |
 | `cycle`, `branch` | no | e.g. `1`, `forward` / `reverse`. Stored as `unreported` when absent. Forward and reverse states are paired within one cycle; several cycles of one film are used as repeats. |
 | `optical_reference` | no | `air` = absolute. Anything else (`bare ITO`, `empty cell`, …) marks the result as relative. |
