@@ -13,9 +13,10 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from colorlab.analysis import (Uncertainty, compare, compute, contrast_wavelength,
-                               cycle_variation, cycle_variation_summary, experiment_axis,
-                               hysteresis_pairs, hysteresis_summary, profile_check,
+from colorlab.analysis import (LOW_EYE_SENSITIVITY, Uncertainty, compare, compute,
+                               contrast_wavelength, cycle_variation, cycle_variation_summary,
+                               experiment_axis, hysteresis_pairs, hysteresis_summary,
+                               percent_of_peak, profile_check,
                                same_transmittance_pairs, single_wavelength,
                                single_wavelength_summary, switching, switching_progress,
                                switching_summary, uncertainty, uncertainty_summary)
@@ -315,7 +316,7 @@ else:
                                 max_value=20.0, value=1.0, step=0.5, format="%g", key="sw_same")
     wavelength_given = wavelength != auto_nm
     contrast = single_wavelength(series, results, wavelength)
-    contrast_summary = single_wavelength_summary(contrast, results, same_t)
+    contrast_summary = single_wavelength_summary(contrast, results, same_t, settings.observer)
     if contrast_summary is None:
         st.markdown(f"No two compared states were measured at {wavelength:g} nm.")
     else:
@@ -323,6 +324,11 @@ else:
         text = ("" if wavelength_given else
                 f"{wavelength:g} nm is where the transmittance changes most from the "
                 "reference state; enter the absorption maximum of your film to use it instead. ")
+        text += (f"The eye's sensitivity at {wavelength:g} nm is "
+                 f"{percent_of_peak(s['eye_sensitivity'])} of its peak. ")
+        if not wavelength_given and s["eye_sensitivity"] < LOW_EYE_SENSITIVITY:
+            text += ("The eye is almost blind there, so this contrast says little about the "
+                     "visible change. ")
         text += (f"At {wavelength:g} nm the largest change is {s['max_abs_dT_percent']:.1f} %T "
                  f"(ΔE00 = {s['dE00_at_max_dT']:.2f}); the largest colour difference, "
                  f"ΔE00 = {s['max_dE00']:.2f}, comes with ΔT = {s['dT_at_max_dE00']:+.1f} %T. ")

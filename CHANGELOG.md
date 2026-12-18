@@ -13,6 +13,12 @@ as absorbance against the bleached device:
   message now says that spectra measured against something other than air (such as the
   bleached film) need that optical reference. Before, it pointed only to the unit, and the
   bleached state of such data was left out.
+- Single wavelength: the eye sensitivity at the wavelength (ȳ of the observer relative to its
+  peak) is given in the command line output, the report and the app. When the automatic
+  wavelength falls where the eye is almost blind (below 1 % of the peak), a note suggests
+  giving the absorption maximum of the film in the visible. For the viologen device the
+  automatic wavelength is 396 nm (395 nm on the grid), at 0.02 % of the peak, while its
+  visible band is near 605 nm.
 - The command line prints a note when the default reference is not the first state of the
   series because earlier states were not computed. Before, colour differences silently
   started from a later, already coloured state.
