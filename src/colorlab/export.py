@@ -24,7 +24,8 @@ def file_sha256(path: str | Path) -> str:
 
 def settings_record(series: Series, settings: Settings, results: pd.DataFrame,
                     input_path: str | Path | None = None,
-                    input_bytes: bytes | None = None, import_options: dict | None = None) -> dict:
+                    input_bytes: bytes | None = None, import_options: dict | None = None,
+                    uncertainty: dict | None = None) -> dict:
     record = {
         "colorlab_version": __version__,
         "input": {"file": Path(input_path).name if input_path else None,
@@ -39,12 +40,15 @@ def settings_record(series: Series, settings: Settings, results: pd.DataFrame,
         "states": {"total": int(len(results)), "computed": int((results["status"] == "ok").sum())},
         "issues": [asdict(i) for i in series.issues],
     }
+    if uncertainty:
+        record["uncertainty"] = uncertainty
     return record
 
 
 def write_outputs(out_dir: str | Path, series: Series, settings: Settings,
                   results: pd.DataFrame, input_path: str | Path | None = None,
-                  import_options: dict | None = None) -> list[Path]:
+                  import_options: dict | None = None,
+                  uncertainty: dict | None = None) -> list[Path]:
     """Write coordinates.csv, issues.csv and settings.json. Never touches the input file."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -52,6 +56,7 @@ def write_outputs(out_dir: str | Path, series: Series, settings: Settings,
     results.to_csv(paths[0], index=False, float_format="%.6f")
     pd.DataFrame([asdict(i) for i in series.issues],
                  columns=["level", "code", "message", "state_id", "rows"]).to_csv(paths[1], index=False)
-    record = settings_record(series, settings, results, input_path, import_options=import_options)
+    record = settings_record(series, settings, results, input_path, import_options=import_options,
+                             uncertainty=uncertainty)
     paths[2].write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
     return paths

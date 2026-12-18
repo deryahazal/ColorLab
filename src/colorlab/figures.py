@@ -195,12 +195,14 @@ def lightness(results: pd.DataFrame, settings: Settings):
     return fig
 
 
-def hysteresis(pairs: pd.DataFrame):
+def hysteresis(pairs: pd.DataFrame, uncertainty: pd.DataFrame | None = None):
     """ΔE00 between forward and reverse states at the same potential, one line per cycle.
 
     When the film was scanned more than once, a grey area shows the largest ΔE00 between
     cycles at each potential: forward/reverse differences above it exceed the cycle-to-cycle
-    variation."""
+    variation. With an uncertainty table (:func:`colorlab.analysis.uncertainty`) a dotted line
+    shows, at each potential, the largest ΔE00 that two measurements of one of the paired
+    states reach from the measurement uncertainty alone (95th percentile)."""
     plt = _plt()
     with plt.rc_context(_STYLE):
         fig, ax = plt.subplots(figsize=(SINGLE_COLUMN_IN, SINGLE_COLUMN_IN * 0.7))
@@ -209,6 +211,15 @@ def hysteresis(pairs: pd.DataFrame):
         if len(repeat):
             ax.fill_between(repeat.index, 0, repeat.to_numpy(), color="0.85", lw=0, zorder=0,
                             label="between cycles (largest)")
+        if uncertainty is not None and len(uncertainty):
+            limit = uncertainty.set_index("state_id")["same_state_dE00_95"]
+            valid = pairs.dropna(subset=["dE00"])
+            floor = (valid.assign(limit=np.maximum(valid["forward_state"].map(limit),
+                                                   valid["reverse_state"].map(limit)))
+                     .groupby("potential_V")["limit"].max().sort_index())
+            if floor.notna().any():
+                ax.plot(floor.index, floor.to_numpy(), color="0.35", ls=":", lw=1.0,
+                        label="measurement uncertainty (95 %)")
         for cycle, group in pairs.dropna(subset=["dE00"]).groupby("cycle", sort=False):
             group = group.sort_values("potential_V")
             ax.plot(group["potential_V"], group["dE00"], marker="o", ms=3,
@@ -216,7 +227,7 @@ def hysteresis(pairs: pd.DataFrame):
         ax.set_xlabel("Potential (V)")
         ax.set_ylabel("ΔE00 (reverse vs forward)")
         ax.set_ylim(bottom=0)
-        if pairs["cycle"].nunique() > 1 or len(repeat):
+        if pairs["cycle"].nunique() > 1 or len(repeat) or uncertainty is not None:
             ax.legend(frameon=False)
     return fig
 
@@ -261,12 +272,13 @@ def render(fig, fmt: str = "svg", close: bool = True) -> bytes:
 
 
 def build_all(series: Series, results: pd.DataFrame, settings: Settings,
-              pairs: pd.DataFrame | None = None, contrast: pd.DataFrame | None = None) -> dict:
+              pairs: pd.DataFrame | None = None, contrast: pd.DataFrame | None = None,
+              uncertainty: pd.DataFrame | None = None) -> dict:
     """{name: figure} for every figure that applies to this series."""
     figures = {"ab_path": ab_path(results, settings), "xy_path": xy_path(results, settings),
                "spectra": spectra(series, results), "lightness": lightness(results, settings)}
     if pairs is not None and pairs["dE00"].notna().any():
-        figures["hysteresis"] = hysteresis(pairs)
+        figures["hysteresis"] = hysteresis(pairs, uncertainty)
     if contrast is not None and contrast["dT_percent"].notna().sum() >= 2:
         figures["single_wavelength"] = single_wavelength(contrast, results)
     return figures
@@ -274,11 +286,13 @@ def build_all(series: Series, results: pd.DataFrame, settings: Settings,
 
 def write_all(folder: str | Path, series: Series, results: pd.DataFrame, settings: Settings,
               pairs: pd.DataFrame | None = None, formats: tuple[str, ...] = ("svg", "png"),
-              contrast: pd.DataFrame | None = None) -> list[Path]:
+              contrast: pd.DataFrame | None = None,
+              uncertainty: pd.DataFrame | None = None) -> list[Path]:
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     paths = []
-    for name, fig in build_all(series, results, settings, pairs, contrast).items():
+    for name, fig in build_all(series, results, settings, pairs, contrast,
+                               uncertainty).items():
         for fmt in formats:
             path = folder / f"{name}.{fmt}"
             path.write_bytes(_save(fig, fmt))

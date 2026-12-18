@@ -13,16 +13,17 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from colorlab.analysis import (compare, compute, contrast_wavelength, cycle_variation,
-                               cycle_variation_summary, hysteresis_pairs, hysteresis_summary,
-                               profile_check, same_transmittance_pairs, single_wavelength,
-                               single_wavelength_summary)
+from colorlab.analysis import (Uncertainty, compare, compute, contrast_wavelength,
+                               cycle_variation, cycle_variation_summary, hysteresis_pairs,
+                               hysteresis_summary, profile_check, same_transmittance_pairs,
+                               single_wavelength, single_wavelength_summary, uncertainty,
+                               uncertainty_summary)
 from colorlab.core import ILLUMINANTS, OBSERVERS, PROFILES, Settings, spectral_locus, white_xy
 from colorlab.export import settings_record
 from colorlab.figures import FORMATS, build_all, render
 from colorlab.importer import AXIS_COLUMNS, VALUE_COLUMNS, DataContractError, spectra_on
 from colorlab.layouts import LAYOUTS, WideOptions, load_series, read_table, wide_to_long
-from colorlab.report import build_report
+from colorlab.report import build_report, within_phrase
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 LAYOUT_NAMES = {"long": "Long table", "shared": "Wide table, one wavelength column",
@@ -355,6 +356,76 @@ else:
                 top["ΔE00"] = top["ΔE00"].map(number)
                 plain_table(top)
 
+# Measurement uncertainty
+st.header("Measurement uncertainty")
+
+
+@st.cache_data(show_spinner="Running Monte Carlo trials...")
+def monte_carlo(data: bytes, file_name: str, options_json: str | None, profile: str,
+                illuminant: str, observer: str, reference: str, u_json: str) -> pd.DataFrame:
+    s = Settings(illuminant, OBSERVERS[observer], PROFILES[profile])
+    ser = load(data, file_name, options_json, profile)
+    return uncertainty(ser, compute(ser, s, reference=reference), s,
+                       Uncertainty(**json.loads(u_json)))
+
+
+st.markdown("Enter the standard uncertainties of your spectrophotometer and method (for "
+            "example from its specification or from repeated blank scans). They are "
+            "propagated to the colour by Monte Carlo trials (JCGM 101:2008). Nothing is "
+            "assumed: with all values at zero no uncertainty is computed.")
+u1, u2, u3, u4 = st.columns(4)
+u_values = dict(
+    noise_percent=u1.number_input("Noise (%T)", min_value=0.0, max_value=10.0, value=0.0,
+                                  step=0.05, format="%g", key="u_noise",
+                                  help="Random, independent at every wavelength"),
+    offset_percent=u2.number_input("Offset (%T)", min_value=0.0, max_value=10.0, value=0.0,
+                                   step=0.05, format="%g", key="u_offset",
+                                   help="Shifts a whole spectrum, e.g. zero level or stray light"),
+    scale_percent=u3.number_input("Scale (% of T)", min_value=0.0, max_value=10.0, value=0.0,
+                                  step=0.1, format="%g", key="u_scale",
+                                  help="Scales a whole spectrum, e.g. drift of the 100 % line"),
+    wavelength_nm=u4.number_input("Wavelength (nm)", min_value=0.0, max_value=5.0, value=0.0,
+                                  step=0.05, format="%g", key="u_wl",
+                                  help="Shift of the wavelength scale, the same for all spectra"))
+u_given = Uncertainty(**u_values, trials=st.select_slider(
+    "Monte Carlo trials", options=(1_000, 2_000, 5_000, 10_000, 20_000), value=10_000,
+    key="u_trials"))
+u_table, u_summary = None, None
+if u_given.active:
+    u_table = monte_carlo(raw, name, json.dumps(asdict(options)) if options else None,
+                          profile_key, illuminant, observer, reference,
+                          json.dumps(asdict(u_given)))
+    u_summary = uncertainty_summary(u_table, u_given, pairs, repeat)
+    text = (f"Over {u_summary['states']} states u(L*) is at most {u_summary['max_u_L*']:.3f} "
+            f"and u({tau_name.split(' ')[0]}) at most "
+            f"{100 * u_summary['max_u_luminous_T']:.2f} %. Two measurements of the same state "
+            f"would differ by up to ΔE00 = {u_summary['same_state_dE00_95_max']:.2f} (95th "
+            "percentile) from this uncertainty alone.")
+    if "pairs_judged" in u_summary:
+        text += " " + within_phrase(u_summary["pairs_within"], u_summary["pairs_judged"],
+                                    "forward/reverse differences").capitalize() + "."
+    if "repeat_groups" in u_summary:
+        text += " " + within_phrase(u_summary["repeat_within"], u_summary["repeat_groups"],
+                                    "groups of repeated scans").capitalize() + "."
+    st.markdown(text)
+    with st.expander("Uncertainty of every state"):
+        shown = u_table[["state_id", "L*", "u_L*", "a*", "u_a*", "b*", "u_b*", "dE00",
+                         "same_state_dE00_95"]].copy()
+        shown.columns = ["State", "L*", "u(L*)", "a*", "u(a*)", "b*", "u(b*)", "ΔE00",
+                         "Same state"]
+        for column in shown.columns[1:]:
+            shown[column] = shown[column].map(
+                lambda v, c=column: number(v, 3 if c.startswith("u(") else 2))
+        shown.insert(8, "95 % interval", [
+            "" if pd.isna(lo) else f"{lo:.2f} to {hi:.2f}"
+            for lo, hi in zip(u_table["dE00_low"], u_table["dE00_high"])])
+        st.caption("Same state: ΔE00 between two simulated measurements of the state, not "
+                   "exceeded in 95 % of the trials.")
+        if len(shown) <= 30:
+            plain_table(shown)
+        else:
+            st.dataframe(shown, hide_index=True)
+
 full_capable, _ = spectra_on(series, PROFILES["full"])
 if full_capable:
     st.header("Wavelength range check")
@@ -385,10 +456,11 @@ if series.issues:
     st.dataframe(pd.DataFrame([i.__dict__ for i in series.issues]), hide_index=True)
 
 record = settings_record(series, settings, results, input_bytes=raw,
-                         import_options=asdict(options) if options else None)
+                         import_options=asdict(options) if options else None,
+                         uncertainty=u_given.to_dict() if u_given.active else None)
 record["input"]["file"] = name
 st.subheader("Download")
-d1, d2, d3, d4 = st.columns(4)
+d1, d2, d3, d4, d5 = st.columns(5)
 d1.download_button("coordinates.csv", results.to_csv(index=False, float_format="%.6f"),
                    file_name="coordinates.csv", mime="text/csv")
 d2.download_button("settings.json", json.dumps(record, indent=2, default=str),
@@ -396,8 +468,11 @@ d2.download_button("settings.json", json.dumps(record, indent=2, default=str),
 if not contrast.empty:
     d3.download_button("single_wavelength.csv", contrast.to_csv(index=False, float_format="%.6f"),
                        file_name="single_wavelength.csv", mime="text/csv")
+if u_table is not None:
+    d4.download_button("uncertainty.csv", u_table.to_csv(index=False, float_format="%.6f"),
+                       file_name="uncertainty.csv", mime="text/csv")
 if options:
-    d4.download_button("series_long.csv",
+    d5.download_button("series_long.csv",
                        wide_to_long(read_table(raw, name), options).to_csv(index=False),
                        file_name="series_long.csv", mime="text/csv")
 
@@ -405,7 +480,8 @@ if st.button("Prepare report", key="report_on"):
     check = profile_check(series, settings) if full_capable else None
     report = build_report(series, settings, results, record=record, pairs=pairs, check=check,
                           repeat=repeat, contrast=contrast if not contrast.empty else None,
-                          same_T_percent=same_t, wavelength_given=wavelength_given)
+                          same_T_percent=same_t, wavelength_given=wavelength_given,
+                          uncertainty=u_table)
     st.download_button("report.html", report, file_name="colorlab_report.html",
                        mime="text/html")
 
@@ -413,7 +489,8 @@ fmt = st.radio("Figure format", FORMATS, horizontal=True, key="fig_fmt")
 if st.button("Prepare figures", key="fig_on"):
     try:
         rendered = {n: render(f, fmt) for n, f in build_all(
-            series, results, settings, pairs, contrast if not contrast.empty else None).items()}
+            series, results, settings, pairs, contrast if not contrast.empty else None,
+            u_table).items()}
     except ImportError as error:
         st.error(str(error))
         rendered = {}

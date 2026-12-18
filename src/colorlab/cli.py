@@ -7,9 +7,9 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from .analysis import (compare, compute, cycle_variation, cycle_variation_summary,
+from .analysis import (Uncertainty, compare, compute, cycle_variation, cycle_variation_summary,
                        hysteresis_pairs, hysteresis_summary, profile_check, single_wavelength,
-                       single_wavelength_summary)
+                       single_wavelength_summary, uncertainty, uncertainty_summary)
 from .core import ILLUMINANTS, OBSERVERS, PROFILES, Settings
 from .export import settings_record, write_outputs
 from .importer import AXIS_COLUMNS, VALUE_COLUMNS, DataContractError
@@ -66,6 +66,23 @@ def _print_single_wavelength(s: dict, given: bool) -> None:
           "differently by |dT| and by dE00")
 
 
+def _print_uncertainty(table, s: dict) -> None:
+    print()
+    print(f"measurement uncertainty (Monte Carlo, {s['trials']} trials, seed {s['seed']}; "
+          f"noise {s['noise_percent']:g} %T, offset {s['offset_percent']:g} %T, "
+          f"scale {s['scale_percent']:g} %, wavelength {s['wavelength_nm']:g} nm):")
+    print(table[["state_id", "u_L*", "u_a*", "u_b*", "dE00", "dE00_low", "dE00_high",
+                 "same_state_dE00_95"]].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
+    print(f"two measurements of one state differ by up to dE00 = "
+          f"{s['same_state_dE00_95_max']:.2f} (95th percentile, {s['same_state_dE00_95_state']})")
+    if "pairs_judged" in s:
+        print(f"{s['pairs_within']} of {s['pairs_judged']} forward/reverse differences are within "
+              "that")
+    if "repeat_groups" in s:
+        print(f"{s['repeat_within']} of {s['repeat_groups']} groups of repeated scans differ by no "
+              "more than that")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="colorlab", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -101,6 +118,25 @@ def main(argv: list[str] | None = None) -> int:
                    help="states whose transmittance at that wavelength differs by at most this "
                         "many percentage points count as having the same transmittance")
 
+    u = a.add_argument_group(
+        "measurement uncertainty", "standard uncertainties of the measured transmittance, "
+        "propagated to the colour by Monte Carlo (JCGM 101:2008); give the values of your "
+        "instrument and method. Writes uncertainty.csv with --out")
+    u.add_argument("--u-noise", type=float, default=0.0, metavar="PERCENT",
+                   help="random noise, independent at every wavelength (percentage points)")
+    u.add_argument("--u-offset", type=float, default=0.0, metavar="PERCENT",
+                   help="offset of a whole spectrum, e.g. zero level or stray light "
+                        "(percentage points)")
+    u.add_argument("--u-scale", type=float, default=0.0, metavar="PERCENT",
+                   help="relative scale error of a whole spectrum, e.g. drift of the 100 %% "
+                        "line (percent of T)")
+    u.add_argument("--u-wavelength", type=float, default=0.0, metavar="NM",
+                   help="shift of the wavelength scale, the same for every spectrum (nm)")
+    u.add_argument("--mc-trials", type=int, default=10_000, metavar="N",
+                   help="number of Monte Carlo trials (default 10000)")
+    u.add_argument("--mc-seed", type=int, default=0, metavar="N",
+                   help="random seed, for reproducible results (default 0)")
+
     c = sub.add_parser("convert", help="convert a wide table to the long data-contract CSV")
     _add_input_options(c)
     c.add_argument("--output", required=True, help="long-format CSV to write")
@@ -124,6 +160,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"wrote {args.output}")
             return 0
         settings = Settings(args.illuminant, OBSERVERS[args.observer], PROFILES[args.profile])
+        try:
+            u_given = Uncertainty(args.u_noise, args.u_offset, args.u_scale, args.u_wavelength,
+                                  args.mc_trials, args.mc_seed)
+        except ValueError as error:
+            raise DataContractError(str(error)) from None
         series = load_series(args.file, options=_wide_options(args), sheet=_sheet(args.sheet),
                              profile=settings.profile)
     except DataContractError as error:
@@ -171,6 +212,13 @@ def main(argv: list[str] | None = None) -> int:
     elif args.wavelength is not None:
         print(f"\nsingle wavelength: no transmittance at {args.wavelength:g} nm for two or more "
               "compared states")
+    u_table = (uncertainty(series, results, settings, u_given) if u_given.active
+               else None)
+    u_summary = (uncertainty_summary(u_table, u_given, pairs, repeat)
+                 if u_table is not None else None)
+    if u_summary:
+        _print_uncertainty(u_table, u_summary)
+    u_record = u_given.to_dict() if u_given.active else None
     check = profile_check(series, settings) if args.profile_check else None
     if check is not None:
         print()
@@ -190,7 +238,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.out:
         options = _wide_options(args)
         for path in write_outputs(args.out, series, settings, results, input_path=args.file,
-                                  import_options=asdict(options) if options else None):
+                                  import_options=asdict(options) if options else None,
+                                  uncertainty=u_record):
             print(f"wrote {path}")
         if check is not None:
             path = Path(args.out) / "profile_check.csv"
@@ -204,6 +253,10 @@ def main(argv: list[str] | None = None) -> int:
             path = Path(args.out) / "single_wavelength.csv"
             contrast.to_csv(path, index=False, float_format="%.6f")
             print(f"wrote {path}")
+        if u_table is not None and not u_table.empty:
+            path = Path(args.out) / "uncertainty.csv"
+            u_table.to_csv(path, index=False, float_format="%.6f")
+            print(f"wrote {path}")
         if not repeat.empty:
             path = Path(args.out) / "cycle_variation.csv"
             repeat.to_csv(path, index=False, float_format="%.6f")
@@ -212,15 +265,17 @@ def main(argv: list[str] | None = None) -> int:
             from .figures import write_all
             formats = tuple(f.strip().lower() for f in args.figures.split(",") if f.strip())
             for path in write_all(Path(args.out) / "figures", series, results, settings, pairs,
-                                  formats, contrast=contrast):
+                                  formats, contrast=contrast, uncertainty=u_table):
                 print(f"wrote {path}")
         if args.report:
             from .report import write_report
             record = settings_record(series, settings, results, input_path=args.file,
-                                     import_options=asdict(options) if options else None)
+                                     import_options=asdict(options) if options else None,
+                                     uncertainty=u_record)
             path = write_report(Path(args.out) / "report.html", series, settings, results,
                                 record=record, pairs=pairs, check=check, repeat=repeat,
                                 contrast=contrast, same_T_percent=args.same_t,
+                                uncertainty=u_table,
                                 wavelength_given=args.wavelength is not None,
                                 tolerance_V=args.tolerance_V)
             print(f"wrote {path}")
